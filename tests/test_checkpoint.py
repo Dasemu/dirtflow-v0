@@ -409,6 +409,8 @@ def test_prepare_encodes_optional_images(
 ):
     from PIL import Image
 
+    # prepare.py is a top-level script, not an installed module
+    monkeypatch.syspath_prepend(str(pathlib.Path(__file__).resolve().parents[1]))
     import prepare
     from cobbleflow import voxel
     from cobbleflow.image import ImageEncoder
