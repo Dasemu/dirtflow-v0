@@ -14,6 +14,8 @@ from .model.head import BlockStateHead
 from .model.network import Models
 
 SIGMA = 1e-5
+# Conditioning modes of examples with an image, and their probabilities
+MODALITY_DROPOUT = dict(unconditional=0.10, text=0.20, image=0.35, both=0.35)
 
 
 def interpolate(
@@ -120,6 +122,35 @@ def material_loss(
     return total, dict(mse=mse.detach(), ce=ce.detach(), uniformity=reg.detach())
 
 
+def modality(draw: float) -> str:
+    """Maps a uniform draw to a MODALITY_DROPOUT mode."""
+    total = 0.0
+    for mode, probability in MODALITY_DROPOUT.items():
+        total += probability
+        if draw < total:
+            return mode
+    return mode
+
+
+def conditioning(
+    example: Example, draw: torch.Tensor, projection: nn.Module | None
+) -> torch.Tensor:
+    """Text tokens, then projected image tokens when present and kept: [1,S,C].
+
+    Text-only examples drop text with probability 0.1. Examples with an image
+    reuse the same draw to choose a MODALITY_DROPOUT mode.
+    """
+    if example.image is None:
+        return torch.where(draw >= 0.1, example.text, example.null_text)[None]
+    if projection is None:
+        raise ValueError("example has image tokens but the model has no projection")
+    mode = modality(float(draw))
+    tokens = [example.text if mode in ("text", "both") else example.null_text]
+    if mode in ("image", "both"):
+        tokens.append(projection(example.image).to(example.text.dtype))
+    return torch.cat(tokens)[None]
+
+
 class TrainingLoss(nn.Module):
     """Computes one presentation; the trainer owns batching and optimizer state."""
 
@@ -134,11 +165,13 @@ class TrainingLoss(nn.Module):
             self.structure_extra = models.structure_extra
             self.ss_encoder = models.ss_encoder
             self.latent_norm = models.latent_norm
+            self.structure_image = models.structure_image
         else:
             self.blockstate_flow = models.blockstate_flow
             self.blockstate_extra = models.blockstate_extra
             self.embedding = models.embedding
             self.categorical_head = models.categorical_head
+            self.blockstate_image = models.blockstate_image
         self.names = models.stage_modules(stage)
 
     def forward(
@@ -151,7 +184,10 @@ class TrainingLoss(nn.Module):
         text_keep, context_keep, style_keep, use_self = torch.rand(
             4, device=device, generator=rng
         ).unbind()
-        cond = torch.where(text_keep >= 0.1, example.text, example.null_text)[None]
+        projection = (
+            m.structure_image if self.stage == "structure" else m.blockstate_image
+        )
+        cond = conditioning(example, text_keep, projection)
         style = torch.tensor([example.style], device=device)
         style = torch.where(style_keep >= 0.5, style, 5)
         module = m.structure_extra if self.stage == "structure" else m.blockstate_extra

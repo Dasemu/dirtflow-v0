@@ -5,6 +5,7 @@ import pytest
 import torch
 
 from dirtflow.image import ImageEncoder, load_images
+from dirtflow.objectives import MODALITY_DROPOUT, conditioning, modality
 
 
 def test_encoder_tokens_and_identity(image_encoder_dir, tmp_path):
@@ -40,6 +41,32 @@ def test_example_validates_image_tokens(example):
     image[0, 0] = torch.inf
     with pytest.raises(ValueError, match="image features"):
         dataclasses.replace(example, image=image).validate(4)
+
+
+def test_modality_dropout_modes_and_context_lengths(example, image_models):
+    assert sum(MODALITY_DROPOUT.values()) == pytest.approx(1)
+    projection = image_models.structure_image
+    with torch.no_grad():
+        projection.weight.normal_()
+    image = dataclasses.replace(example, image=torch.randn(9, 16))
+    expected = dict(unconditional=(7, False), text=(7, True), image=(16, False))
+    expected["both"] = (16, True)
+    for draw, mode in ((0.05, "unconditional"), (0.2, "text"), (0.5, "image")) + (
+        (0.95, "both"),
+    ):
+        assert modality(draw) == mode
+        cond = conditioning(image, torch.tensor(draw), projection)
+        length, has_text = expected[mode]
+        assert cond.shape == (1, length, 12)
+        text = example.text if has_text else example.null_text
+        assert torch.equal(cond[0, :7], text)
+        if length > 7:
+            torch.testing.assert_close(cond[0, 7:], projection(image.image))
+    for draw in (0.05, 0.5):
+        cond = conditioning(example, torch.tensor(draw), projection)
+        assert torch.equal(cond[0], example.text if draw >= 0.1 else example.null_text)
+    with pytest.raises(ValueError, match="no projection"):
+        conditioning(image, torch.tensor(0.5), None)
 
 
 def test_zero_initialized_image_tokens_measure_attention_dilution(image_models):
