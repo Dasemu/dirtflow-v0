@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "dirtflow-research"
+name = "cobbleflow"
 version = "0.1.0"
 description = "Text-conditioned Minecraft world editing with continuous flow models"
 readme = "README.md"
@@ -25,7 +25,7 @@ Repository = "https://github.com/IvanBanny/dirtflow-v0"
 Model = "https://huggingface.co/IvanBanny/dirtflow-v0"
 
 [tool.setuptools.packages.find]
-include = ["dirtflow*"]
+include = ["cobbleflow*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

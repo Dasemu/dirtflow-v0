@@ -1,6 +1,6 @@
 """Continuous material-stage optimizer and presentation schedule."""
 
-from dirtflow.training import Config
+from cobbleflow.training import Config
 
 
 def get_config() -> Config:

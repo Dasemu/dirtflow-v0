@@ -10,11 +10,11 @@ import numpy as np
 import pytest
 import torch
 
-from dirtflow import checkpoint, training
-from dirtflow.data import Example
-from dirtflow.model import sparse
-from dirtflow.objectives import TrainingLoss
-from dirtflow.sampling import Sampler
+from cobbleflow import checkpoint, training
+from cobbleflow.data import Example
+from cobbleflow.model import sparse
+from cobbleflow.objectives import TrainingLoss
+from cobbleflow.sampling import Sampler
 
 pytestmark = pytest.mark.integration
 

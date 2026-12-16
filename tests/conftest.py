@@ -3,8 +3,8 @@ import copy
 import pytest
 import torch
 
-from dirtflow.data import Example
-from dirtflow.model.network import Models
+from cobbleflow.data import Example
+from cobbleflow.model.network import Models
 
 
 @pytest.fixture

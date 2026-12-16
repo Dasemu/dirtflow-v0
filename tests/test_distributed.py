@@ -9,7 +9,7 @@ import pytest
 import torch
 from test_training import cpu_config, write_dataset
 
-from dirtflow import training
+from cobbleflow import training
 
 
 @pytest.mark.parametrize("stage", ["structure", "materials"])

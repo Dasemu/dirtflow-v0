@@ -8,9 +8,9 @@ import runpy
 import torch
 import torch.distributed as dist
 
-from dirtflow import bundle, checkpoint, training
-from dirtflow.data import Dataset
-from dirtflow.download import fetch_model
+from cobbleflow import bundle, checkpoint, training
+from cobbleflow.data import Dataset
+from cobbleflow.download import fetch_model
 
 
 def main() -> None:

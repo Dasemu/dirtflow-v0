@@ -4,9 +4,9 @@ import pytest
 import torch
 from torch.nn import functional as F
 
-from dirtflow import checkpoint
-from dirtflow.model import coordinates, features, sparse
-from dirtflow.model.head import BlockStateHead
+from cobbleflow import checkpoint
+from cobbleflow.model import coordinates, features, sparse
+from cobbleflow.model.head import BlockStateHead
 
 
 def test_frame_roundtrip_and_direction():

@@ -3,7 +3,7 @@
 import argparse
 import pathlib
 
-from dirtflow.checkpoint import export_bundle
+from cobbleflow.checkpoint import export_bundle
 
 
 def main() -> None:

@@ -6,9 +6,9 @@ import sys
 import torch
 import torch.distributed as dist
 
-from dirtflow.data import Dataset
-from dirtflow.model.network import Models
-from dirtflow.training import Config, run
+from cobbleflow.data import Dataset
+from cobbleflow.model.network import Models
+from cobbleflow.training import Config, run
 
 root = pathlib.Path(sys.argv[1])
 saved = torch.load(root / "initial.pt", weights_only=True)
