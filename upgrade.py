@@ -3,8 +3,8 @@
 import argparse
 import pathlib
 
-from dirtflow import bundle, checkpoint
-from dirtflow.image import ImageEncoder
+from cobbleflow import bundle, checkpoint
+from cobbleflow.image import ImageEncoder
 
 
 def main() -> None:

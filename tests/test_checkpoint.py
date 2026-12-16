@@ -7,10 +7,10 @@ import numpy as np
 import pytest
 import torch
 
-from dirtflow import bundle, checkpoint
-from dirtflow.data import Dataset
-from dirtflow.sampling import Sampler, Settings
-from dirtflow.schema import Schema
+from cobbleflow import bundle, checkpoint
+from cobbleflow.data import Dataset
+from cobbleflow.sampling import Sampler, Settings
+from cobbleflow.schema import Schema
 
 
 @pytest.fixture
@@ -211,7 +211,7 @@ def test_train_resume_and_export_commands(model_dir, example, tmp_path):
     (data / "metadata.json").write_text(json.dumps(dict(assets=assets)))
     config = tmp_path / "config.py"
     config.write_text(
-        "from dirtflow.training import Config\n"
+        "from cobbleflow.training import Config\n"
         "def get_config():\n"
         "    return Config(presentations=4, batch_size=2, warmup=0, "
         'optimizer="adamw", precision="fp32", replay_initial=0, replay_final=0)\n'
@@ -410,8 +410,8 @@ def test_prepare_encodes_optional_images(
     from PIL import Image
 
     import prepare
-    from dirtflow import voxel
-    from dirtflow.image import ImageEncoder
+    from cobbleflow import voxel
+    from cobbleflow.image import ImageEncoder
 
     identity = ImageEncoder(str(image_encoder_dir), "cpu").identity
     attention = dict(use_attention_mask=False)

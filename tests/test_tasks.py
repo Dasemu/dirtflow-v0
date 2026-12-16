@@ -5,8 +5,8 @@ import pytest
 import torch
 from scipy import ndimage
 
-from dirtflow import tasks
-from dirtflow.model.features import TASK_NAMES, support
+from cobbleflow import tasks
+from cobbleflow.model.features import TASK_NAMES, support
 
 
 @pytest.mark.parametrize("task", TASK_NAMES)

@@ -44,7 +44,7 @@ def fetch_model() -> pathlib.Path:
         return root
     if constants.HF_HUB_OFFLINE:
         raise FileNotFoundError(
-            f"model is not fully cached at {root}; run python -m dirtflow.download "
+            f"model is not fully cached at {root}; run python -m cobbleflow.download "
             "with network access, or pass --bundle /path/to/bundle"
         )
     logging.info("Downloading %s@%s (9.3 GB) to %s", MODEL_REPO, MODEL_REVISION, root)

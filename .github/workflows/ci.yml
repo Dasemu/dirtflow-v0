@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  # The job id `ci` is the required status check. Do not rename it.
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Toolchains: only the steps whose files exist run.
+      - if: hashFiles('package.json') != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - if: hashFiles('pnpm-lock.yaml', 'yarn.lock') != ''
+        run: corepack enable
+
+      # Python 3.12 only (requires-python); uv installs the packages in ci.sh.
+      - if: hashFiles('pyproject.toml', 'requirements.txt') != ''
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - if: hashFiles('pyproject.toml', 'requirements.txt') != ''
+        uses: astral-sh/setup-uv@v6
+
+      - if: hashFiles('go.mod') != ''
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - if: hashFiles('Cargo.toml') != ''
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install dependencies
+        run: bash .github/scripts/ci.sh install
+      - name: Lint, test and build
+        run: bash .github/scripts/ci.sh full

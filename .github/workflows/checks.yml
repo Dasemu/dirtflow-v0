@@ -14,9 +14,9 @@ jobs:
       - run: uv pip install --system torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
       - run: uv pip install --system -e '.[dev]'
       - run: uv lock --check
-      - run: ruff check --no-cache dirtflow tests configs *.py
-      - run: ruff format --check --no-cache dirtflow tests configs *.py
-      - run: mypy dirtflow
+      - run: ruff check --no-cache cobbleflow tests configs *.py
+      - run: ruff format --check --no-cache cobbleflow tests configs *.py
+      - run: mypy cobbleflow
       - run: pytest -m 'not integration'
         env:
           OMP_NUM_THREADS: "2"

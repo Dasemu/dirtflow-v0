@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 import torch
 
-from dirtflow.image import ImageEncoder, load_images
-from dirtflow.objectives import MODALITY_DROPOUT, conditioning, modality
+from cobbleflow.image import ImageEncoder, load_images
+from cobbleflow.objectives import MODALITY_DROPOUT, conditioning, modality
 
 
 def test_encoder_tokens_and_identity(image_encoder_dir, tmp_path):

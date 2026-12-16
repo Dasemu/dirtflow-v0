@@ -1,6 +1,6 @@
 """Shortest terminal-budget structure recipe: 18,240 presentations."""
 
-from dirtflow.training import Config
+from cobbleflow.training import Config
 
 
 def get_config() -> Config:

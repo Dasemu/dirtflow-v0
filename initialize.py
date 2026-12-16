@@ -6,9 +6,9 @@ import pathlib
 import safetensors.torch
 import torch
 
-from dirtflow import bundle, checkpoint
-from dirtflow.model.network import Models
-from dirtflow.schema import Schema
+from cobbleflow import bundle, checkpoint
+from cobbleflow.model.network import Models
+from cobbleflow.schema import Schema
 
 
 def main() -> None:

@@ -5,11 +5,11 @@ import pathlib
 
 import numpy as np
 
-from dirtflow import voxel
-from dirtflow.download import fetch_model
-from dirtflow.image import load_images
-from dirtflow.model.features import TASK_NAMES
-from dirtflow.sampling import Sampler, Settings
+from cobbleflow import voxel
+from cobbleflow.download import fetch_model
+from cobbleflow.image import load_images
+from cobbleflow.model.features import TASK_NAMES
+from cobbleflow.sampling import Sampler, Settings
 
 
 def main() -> None:

@@ -4,8 +4,8 @@ import pytest
 import torch
 import transformers
 
-from dirtflow.data import Example
-from dirtflow.model.network import Models
+from cobbleflow.data import Example
+from cobbleflow.model.network import Models
 
 
 @pytest.fixture

@@ -9,10 +9,10 @@ import pathlib
 
 import numpy as np
 
-from dirtflow import bundle, voxel
-from dirtflow.image import ImageEncoder, load_images
-from dirtflow.schema import Schema
-from dirtflow.text import TextEncoder
+from cobbleflow import bundle, voxel
+from cobbleflow.image import ImageEncoder, load_images
+from cobbleflow.schema import Schema
+from cobbleflow.text import TextEncoder
 
 
 def main() -> None:
