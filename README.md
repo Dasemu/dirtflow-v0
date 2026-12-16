@@ -65,15 +65,39 @@ python sample.py "a stone wall" --input world.npz --task repair \
 
 `repair` includes the surviving blocks in the material stage's candidate locations. Use `--task material_only` to change materials while keeping the existing occupied cells. For Python use, [Sampler.generate()](dirtflow/sampling.py) accepts the same arrays and returns the block-state grid.
 
+### Image conditioning
+
+Bundles can optionally be conditioned on an image of the build as well as text. `upgrade.py` adds one linear projection per stage that maps the patch tokens of a frozen image encoder to the flows' 768-wide text-token space:
+
+```bash
+python upgrade.py --bundle "$bundle" --output /models/dirtflow-image \
+    --image-encoder facebook/dinov2-with-registers-large --image-size 224
+```
+
+The projections start at zero and must be trained (see below); the released weights have no image projections. Version 2 bundles record the encoder's name, revision, token width, input resolution and a hash of its weights; the encoder itself is not copied into the bundle. At 224 x 224 pixels, DINOv2 large with registers gives 261 tokens of width 1024 (518 pixels, as in TRELLIS, gives 1,374). The image tokens follow the text tokens in the cross-attention context, so the prompt can be empty:
+
+```bash
+python sample.py --image render.png --bundle /models/dirtflow-image \
+    --seed 42 --output outputs/from-image.voxel
+```
+
+`--image-encoder` loads the recorded encoder from another local path or hub id; its weights must match the recorded hash. Classifier-free guidance compares the conditioned branch (text and image) with null text, using the same scale. The engine and mod do not send images yet.
+
 ## Training
 
-We train the stages separately, using a velocity prediction loss for each ([objectives.py](dirtflow/objectives.py)). Material training also includes cross-entropy over block states and a term to discourage the learned embeddings from collapsing. Its coordinates come from the occupied cells of the training build. We sometimes add patches of air so it learns to remove excess candidates, but we don't train it on incomplete generated structures.
+We train the stages separately, using a velocity prediction loss for each ([objectives.py](dirtflow/objectives.py)). Text is replaced by the empty prompt for 10% of examples. Examples with an image instead use one random view and are trained without conditioning (10%), with text only (20%), with the image and empty prompt (35%) or with both (35%); these shares are `MODALITY_DROPOUT` in objectives.py. The image projections train at the new-parameter learning rate. Material training also includes cross-entropy over block states and a term to discourage the learned embeddings from collapsing. Its coordinates come from the occupied cells of the training build. We sometimes add patches of air so it learns to remove excess candidates, but we don't train it on incomplete generated structures.
 
 The training corpus is not redistributed. To train on your own builds, prepare voxel-tensor-v1 files and a JSONL list of their paths and captions. Paths are relative to the list; at least two builds are needed for replacement tasks.
 
 ```json
 {"path":"builds/cottage.voxel","captions":["a small stone cottage with an oak roof"]}
 {"path":"builds/tower.voxel","captions":["a square stone tower"]}
+```
+
+Optional `images` lists rendered views of the build, relative to the list; they are encoded only with `--image-encoder` and an upgraded bundle:
+
+```json
+{"path":"builds/cottage.voxel","captions":["a small stone cottage"],"images":["renders/cottage-0.png","renders/cottage-1.png"]}
 ```
 
 Each build can have one to five captions. With five captions, we assign a style embedding to each in this order: factual, evocative, tags, structured attributes, second person. Optional `weight` controls how often a build is sampled within its domain; `score` supplies a quality score from 0 to 10 (omit it to use the unknown-score condition).
@@ -84,7 +108,7 @@ python prepare.py --sources /data/sources.jsonl --bundle "$bundle" \
     --output /data/prepared
 ```
 
-This converts block states to registry IDs and caches CLIP text features. During training, [tasks.py](dirtflow/tasks.py) constructs edits from these complete builds: generation in empty space or on a flat ground plane, completion, replacement, repair, and material assignment on fixed geometry. You can also construct training pairs yourself; [data.py](dirtflow/data.py) defines the NPZ fields and index format.
+This converts block states to registry IDs and caches CLIP text features. With `--image-encoder` (a local path or hub id for the bundle's encoder), it also caches the image tokens of every view in float16, about 0.5 MB per view at 224 pixels. During training, [tasks.py](dirtflow/tasks.py) constructs edits from these complete builds: generation in empty space or on a flat ground plane, completion, replacement, repair, and material assignment on fixed geometry. You can also construct training pairs yourself; [data.py](dirtflow/data.py) defines the NPZ fields and index format.
 
 The configs in [configs/](configs/) use a global batch of six and 8-bit AdamW. Structure training runs for 2.04 million examples and material training for 2.40 million, counting repeated builds and crops. Peak learning rates are 3e-5 for pretrained parameters and 3e-4 for new parameters.
 
