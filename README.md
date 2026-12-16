@@ -1,6 +1,6 @@
 <h1><img src="images/dirtflow.svg" width="48" height="48" alt="" align="absmiddle"> Cobbleflow</h1>
 
-Cobbleflow is a fork of [Dirtflow](https://github.com/IvanBanny/dirtflow-v0) by its upstream author. It is not affiliated with or endorsed by the upstream project.
+Cobbleflow is an independent fork of [Dirtflow](https://github.com/IvanBanny/dirtflow-v0), created by IvanBanny. It is not affiliated with or endorsed by the upstream project.
 
 Upstream links: [Research](https://github.com/IvanBanny/dirtflow-v0) |
 [Model](https://huggingface.co/IvanBanny/dirtflow-v0) |
