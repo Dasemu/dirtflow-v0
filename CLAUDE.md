@@ -1,6 +1,6 @@
-# dirtflow-v0
+# Cobbleflow
 
-Text-conditioned Minecraft world editing with continuous flow models (PyTorch research codebase). Fork of `IvanBanny/dirtflow-v0` (Apache 2.0): keep the diff against upstream small so upstream changes can be pulled. Do not reformat or rename upstream files, and keep workflow changes out of model code (`dirtflow/`, `configs/`, `tests/`, top-level `*.py`) unless a task requires them.
+Text- and image-conditioned Minecraft world editing with continuous flow models (PyTorch research codebase). Independent fork of Dirtflow (`IvanBanny/dirtflow-v0`, Apache 2.0); the package is `cobbleflow`. The fork diverges from upstream on purpose (own bundle format, engine and mod planned), but it must keep loading upstream's released weights: do not rename the on-disk identifiers that still say `dirtflow` (bundle and checkpoint format strings, cache directory, the `IvanBanny/dirtflow-v0` model id, `DIRTFLOW_*` test variables). Keep the upstream attribution in `README.md` and `NOTICE`.
 
 ## Commands
 - Install: `bash .github/scripts/ci.sh install` (creates `.venv` with Python 3.12 unless `VIRTUAL_ENV` is set; installs CPU torch 2.12.1, falling back to PyPI when the CPU index is unreachable, then `pip install -e '.[dev]'`).
@@ -9,13 +9,13 @@ Text-conditioned Minecraft world editing with continuous flow models (PyTorch re
 - Full CI (same as the `ci` job): `bash .github/scripts/ci.sh full` (quick plus `uv lock --check` and `python -m build`).
 
 ## Structure
-- `dirtflow/`: model, training and sampling code.
+- `cobbleflow/`: model, training and sampling code.
 - `configs/`, `tests/`: configuration and tests.
 - `*.py` at the root: command-line entry points.
-- `.github/workflows/checks.yml`: upstream CI, kept as is. `ci.sh` wraps the same checks.
+- `.github/workflows/checks.yml`: CI inherited from upstream. `ci.sh` wraps the same checks.
 
 ## Git workflow
-- Forge: GitHub. Remote: `origin` (`Dasemu/dirtflow-v0`); upstream is `IvanBanny/dirtflow-v0`.
+- Forge: GitHub. Remote: `origin` (`Dasemu/dirtflow-v0`, repository not renamed yet); upstream is `IvanBanny/dirtflow-v0`.
 - Branches: `feat/*` and `fix/*` from `development`, PR into `development`; `hotfix/*` from `main`, PR into `main`; release = PR `development` → `main`, merge commit only.
 - `main` and `development` are protected: no direct commits, no force push, no deletion; required check: `ci`.
 - Versions are bumped only by `.github/workflows/version.yml`; files with the version: see `.github/version-files` (`pyproject.toml`, plus `uv.lock` kept in sync).

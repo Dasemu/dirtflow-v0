@@ -1,6 +1,8 @@
-<h1><img src="images/dirtflow.svg" width="48" height="48" alt="" align="absmiddle"> Dirtflow</h1>
+<h1><img src="images/dirtflow.svg" width="48" height="48" alt="" align="absmiddle"> Cobbleflow</h1>
 
-[Research](https://github.com/IvanBanny/dirtflow-v0) |
+Cobbleflow is an independent fork of [Dirtflow](https://github.com/IvanBanny/dirtflow-v0), created by IvanBanny. It is not affiliated with or endorsed by the upstream project.
+
+Upstream links: [Research](https://github.com/IvanBanny/dirtflow-v0) |
 [Model](https://huggingface.co/IvanBanny/dirtflow-v0) |
 [Engine](https://github.com/IvanBanny/dirtflow-v0-engine) |
 [Mod](https://github.com/IvanBanny/dirtflow-v0-mod) |
@@ -37,16 +39,16 @@ Use Python 3.12 and [uv](https://docs.astral.sh/uv/). The lockfile installs PyTo
 ```bash
 git clone https://github.com/IvanBanny/dirtflow-v0.git
 cd dirtflow-v0
-uv venv --python 3.12 ~/.venvs/dirtflow-research
-UV_PROJECT_ENVIRONMENT=~/.venvs/dirtflow-research uv sync --frozen --extra dev
-source ~/.venvs/dirtflow-research/bin/activate
+uv venv --python 3.12 ~/.venvs/cobbleflow
+UV_PROJECT_ENVIRONMENT=~/.venvs/cobbleflow uv sync --frozen --extra dev
+source ~/.venvs/cobbleflow/bin/activate
 python sample.py "a small stone cottage with a wooden roof" \
     --size 20 20 20 --seed 42 --output outputs/cottage.voxel
 ```
 
-The first run downloads 9.3 GB of weights and model assets from Hugging Face into the same cache used by the engine. `python -m dirtflow.download` downloads them separately and prints the directory to use with `--bundle`.
+The first run downloads 9.3 GB of weights and model assets from Hugging Face into the same cache used by the engine. `python -m cobbleflow.download` downloads them separately and prints the directory to use with `--bundle`.
 
-`--size` gives the selection's X, Y and Z dimensions, with Y pointing up. The selection is limited to 10,000 cells and 58 cells along any axis. The output contains the full 64 x 64 x 64 grid in the voxel-tensor-v1 format; [voxel.py](dirtflow/voxel.py) has the reader and writer. This sampler stops after block-state prediction. The engine also applies placement rules, for example to handle gravity and the two halves of a door.
+`--size` gives the selection's X, Y and Z dimensions, with Y pointing up. The selection is limited to 10,000 cells and 58 cells along any axis. The output contains the full 64 x 64 x 64 grid in the voxel-tensor-v1 format; [voxel.py](cobbleflow/voxel.py) has the reader and writer. This sampler stops after block-state prediction. The engine also applies placement rules, for example to handle gravity and the two halves of a door.
 
 To edit an existing world, save an NPZ file with three arrays of shape `[64, 64, 64]`:
 
@@ -56,18 +58,18 @@ To edit an existing world, save an NPZ file with three arrays of shape `[64, 64,
 | `observed` | Boolean mask of cells read from the world, including air |
 | `edit` | Boolean mask of cells to generate or replace |
 
-IDs refer to `assets/input-registry.json` in the model directory. [Schema.normalize_input()](dirtflow/schema.py) converts a block-state string to an ID. Every editable cell must be observed; set `before` to zero outside `observed`.
+IDs refer to `assets/input-registry.json` in the model directory. [Schema.normalize_input()](cobbleflow/schema.py) converts a block-state string to an ID. Every editable cell must be observed; set `before` to zero outside `observed`.
 
 ```bash
 python sample.py "a stone wall" --input world.npz --task repair \
     --seed 42 --output outputs/wall.voxel
 ```
 
-`repair` includes the surviving blocks in the material stage's candidate locations. Use `--task material_only` to change materials while keeping the existing occupied cells. For Python use, [Sampler.generate()](dirtflow/sampling.py) accepts the same arrays and returns the block-state grid.
+`repair` includes the surviving blocks in the material stage's candidate locations. Use `--task material_only` to change materials while keeping the existing occupied cells. For Python use, [Sampler.generate()](cobbleflow/sampling.py) accepts the same arrays and returns the block-state grid.
 
 ## Training
 
-We train the stages separately, using a velocity prediction loss for each ([objectives.py](dirtflow/objectives.py)). Material training also includes cross-entropy over block states and a term to discourage the learned embeddings from collapsing. Its coordinates come from the occupied cells of the training build. We sometimes add patches of air so it learns to remove excess candidates, but we don't train it on incomplete generated structures.
+We train the stages separately, using a velocity prediction loss for each ([objectives.py](cobbleflow/objectives.py)). Material training also includes cross-entropy over block states and a term to discourage the learned embeddings from collapsing. Its coordinates come from the occupied cells of the training build. We sometimes add patches of air so it learns to remove excess candidates, but we don't train it on incomplete generated structures.
 
 The training corpus is not redistributed. To train on your own builds, prepare voxel-tensor-v1 files and a JSONL list of their paths and captions. Paths are relative to the list; at least two builds are needed for replacement tasks.
 
@@ -79,19 +81,19 @@ The training corpus is not redistributed. To train on your own builds, prepare v
 Each build can have one to five captions. With five captions, we assign a style embedding to each in this order: factual, evocative, tags, structured attributes, second person. Optional `weight` controls how often a build is sampled within its domain; `score` supplies a quality score from 0 to 10 (omit it to use the unknown-score condition).
 
 ```bash
-bundle=$(python -m dirtflow.download)
+bundle=$(python -m cobbleflow.download)
 python prepare.py --sources /data/sources.jsonl --bundle "$bundle" \
     --output /data/prepared
 ```
 
-This converts block states to registry IDs and caches CLIP text features. During training, [tasks.py](dirtflow/tasks.py) constructs edits from these complete builds: generation in empty space or on a flat ground plane, completion, replacement, repair, and material assignment on fixed geometry. You can also construct training pairs yourself; [data.py](dirtflow/data.py) defines the NPZ fields and index format.
+This converts block states to registry IDs and caches CLIP text features. During training, [tasks.py](cobbleflow/tasks.py) constructs edits from these complete builds: generation in empty space or on a flat ground plane, completion, replacement, repair, and material assignment on fixed geometry. You can also construct training pairs yourself; [data.py](cobbleflow/data.py) defines the NPZ fields and index format.
 
 The configs in [configs/](configs/) use a global batch of six and 8-bit AdamW. Structure training runs for 2.04 million examples and material training for 2.40 million, counting repeated builds and crops. Peak learning rates are 3e-5 for pretrained parameters and 3e-4 for new parameters.
 
 By default, the structure config mixes Minecraft builds with mesh examples, reducing the mesh share from 30% to 5% over training. For Minecraft-only data, change `get_config()` in `configs/structure.py` to return `Config(replay_initial=0, replay_final=0)`. To include meshes, voxelize them first and set `domain` in their source rows to 1 for shells or 2 for filled meshes; Minecraft rows use 0, the default. Material training uses only Minecraft rows.
 
 ```bash
-UV_PROJECT_ENVIRONMENT=~/.venvs/dirtflow-research uv sync --frozen --extra train --extra dev
+UV_PROJECT_ENVIRONMENT=~/.venvs/cobbleflow uv sync --frozen --extra train --extra dev
 torchrun --standalone --nproc-per-node=6 train.py \
     --config configs/structure.py --bundle "$bundle" \
     --data /data/prepared/index.jsonl --output /runs/structure
@@ -108,37 +110,37 @@ To initialize the flows from TRELLIS instead, download the two checkpoints from 
 python initialize.py --bundle "$bundle" \
     --structure-flow /models/trellis/ss_flow_txt_dit_XL_16l8_fp16.safetensors \
     --material-flow /models/trellis/slat_flow_txt_dit_XL_64l8p2_fp16.safetensors \
-    --output /models/dirtflow-initial --seed 0
+    --output /models/cobbleflow-initial --seed 0
 ```
 
-Then use `--bundle /models/dirtflow-initial` in the training commands. The occupancy VAE is already adapted to Minecraft and remains frozen; this command initializes the two flows and their new inputs and readout.
+Then use `--bundle /models/cobbleflow-initial` in the training commands. The occupancy VAE is already adapted to Minecraft and remains frozen; this command initializes the two flows and their new inputs and readout.
 
 To use the trained model with the engine, export the checkpoints:
 
 ```bash
 python export.py --bundle "$bundle" \
     --structure /runs/structure/checkpoint.pt \
-    --materials /runs/materials/checkpoint.pt --output /models/my-dirtflow
+    --materials /runs/materials/checkpoint.pt --output /models/my-cobbleflow
 ```
 
-Export selects the exponential moving average (EMA) weights for structure and the directly optimized weights for materials. Load the result with `dirtflow-engine --model /models/my-dirtflow`.
+Export selects the exponential moving average (EMA) weights for structure and the directly optimized weights for materials. Load the result with `dirtflow-engine --model /models/my-cobbleflow`.
 
 ## Development
 
-The model definitions are in [dirtflow/model/](dirtflow/model/). [sampling.py](dirtflow/sampling.py) contains the generation loops, and [training.py](dirtflow/training.py) contains optimization and checkpoint resume.
+The model definitions are in [cobbleflow/model/](cobbleflow/model/). [sampling.py](cobbleflow/sampling.py) contains the generation loops, and [training.py](cobbleflow/training.py) contains optimization and checkpoint resume.
 
 ```bash
 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 CUDA_VISIBLE_DEVICES='' pytest -m 'not integration'
-ruff check --no-cache dirtflow tests configs *.py
-ruff format --check --no-cache dirtflow tests configs *.py
-mypy --cache-dir /tmp/dirtflow-research-mypy dirtflow
+ruff check --no-cache cobbleflow tests configs *.py
+ruff format --check --no-cache cobbleflow tests configs *.py
+mypy --cache-dir /tmp/cobbleflow-mypy cobbleflow
 python -m build
 ```
 
 To run the [CUDA training and generation tests](tests/test_integration.py) with the released weights:
 
 ```bash
-DIRTFLOW_TEST_BUNDLE="$(python -m dirtflow.download)" \
+DIRTFLOW_TEST_BUNDLE="$(python -m cobbleflow.download)" \
 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 pytest -m integration
 ```
 

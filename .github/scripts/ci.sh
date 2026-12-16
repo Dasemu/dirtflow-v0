@@ -66,7 +66,7 @@ if [[ -f package.json ]]; then
 fi
 
 # ---------- Python ----------
-# dirtflow-v0 specifics: the checks mirror the upstream workflow (checks.yml). uv.lock pins
+# Project specifics: the checks mirror the upstream workflow (checks.yml). uv.lock pins
 # the CUDA 13.2 torch build, so the environment is not created from it: torch is installed
 # separately (CPU build) and the project with `pip install -e '.[dev]'`; `uv lock --check`
 # only verifies the lockfile. Checks run in the active Python environment (VIRTUAL_ENV, or
@@ -74,7 +74,7 @@ fi
 if [[ -f pyproject.toml || -f requirements.txt ]]; then
   DETECTED+=(python)
   if [[ -z "${VIRTUAL_ENV:-}" && -x .venv/bin/python ]]; then PATH="$PWD/.venv/bin:$PATH"; fi
-  PYTARGETS=(dirtflow tests configs *.py)
+  PYTARGETS=(cobbleflow tests configs *.py)
 
   # Torch from the CPU index (GitHub runners); falls back to PyPI where that index is blocked.
   install_torch() {
@@ -96,7 +96,7 @@ if [[ -f pyproject.toml || -f requirements.txt ]]; then
     if [[ $MODE == full ]]; then run py:lock-check uv lock --check; fi
     run py:ruff-check ruff check --no-cache "${PYTARGETS[@]}"
     run py:ruff-format ruff format --check --no-cache "${PYTARGETS[@]}"
-    run py:mypy mypy dirtflow
+    run py:mypy mypy cobbleflow
     run py:pytest pytest_ok pytest -q -m "not integration"
     if [[ $MODE == full ]]; then run py:build python -m build; fi
   fi

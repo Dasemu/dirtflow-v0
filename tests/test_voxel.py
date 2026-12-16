@@ -5,7 +5,7 @@ import zlib
 import numpy as np
 import pytest
 
-from dirtflow import voxel
+from cobbleflow import voxel
 
 # Hand-encoded v1 sparse tensor: origin (-1,2,3), size (2,1,1), stone then air
 GOLDEN = bytes.fromhex(

@@ -7,9 +7,9 @@ import pytest
 import torch
 from torch.nn import functional as F
 
-from dirtflow import bundle, training
-from dirtflow.data import Dataset
-from dirtflow.objectives import (
+from cobbleflow import bundle, training
+from cobbleflow.data import Dataset
+from cobbleflow.objectives import (
     TrainingLoss,
     clean_estimate,
     interpolate,

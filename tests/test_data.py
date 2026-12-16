@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 import torch
 
-from dirtflow import bundle, tasks
-from dirtflow.data import Dataset
+from cobbleflow import bundle, tasks
+from cobbleflow.data import Dataset
 
 
 @pytest.fixture

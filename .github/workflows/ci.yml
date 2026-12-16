@@ -20,7 +20,7 @@ jobs:
       - if: hashFiles('pnpm-lock.yaml', 'yarn.lock') != ''
         run: corepack enable
 
-      # dirtflow-v0: Python 3.12 only (requires-python); uv installs the packages in ci.sh.
+      # Python 3.12 only (requires-python); uv installs the packages in ci.sh.
       - if: hashFiles('pyproject.toml', 'requirements.txt') != ''
         uses: actions/setup-python@v5
         with:
