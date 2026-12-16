@@ -7,13 +7,14 @@ import numpy as np
 
 from dirtflow import voxel
 from dirtflow.download import fetch_model
+from dirtflow.image import load_images
 from dirtflow.model.features import TASK_NAMES
 from dirtflow.sampling import Sampler, Settings
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("prompt")
+    parser.add_argument("prompt", nargs="?", help="May be omitted with --image")
     parser.add_argument("--bundle", type=pathlib.Path)
     parser.add_argument(
         "--input", type=pathlib.Path, help="NPZ with before, edit and observed arrays"
@@ -28,7 +29,15 @@ def main() -> None:
     parser.add_argument("--material-steps", type=int, default=30)
     parser.add_argument("--guidance", type=float, default=5.0)
     parser.add_argument("--device", default="cuda")
+    parser.add_argument(
+        "--image", type=pathlib.Path, help="Image view; needs an upgraded bundle"
+    )
+    parser.add_argument(
+        "--image-encoder", help="Local path or hub id of the bundle's image encoder"
+    )
     args = parser.parse_args()
+    if args.prompt is None and args.image is None:
+        parser.error("a prompt is required without --image")
     if args.output.exists():
         raise FileExistsError(args.output)
     if args.input:
@@ -50,15 +59,16 @@ def main() -> None:
             tuple(slice(a - radius, a + n + radius) for a, n in zip(start, args.size))
         ] = True
         task = args.task or "scratch_void"
-    sampler = Sampler(args.bundle or fetch_model(), args.device)
+    sampler = Sampler(args.bundle or fetch_model(), args.device, args.image_encoder)
     result = sampler.generate(
         before,
         edit,
         observed,
-        args.prompt,
+        args.prompt or "",
         seed=args.seed,
         task=task,
         settings=Settings(args.structure_steps, args.material_steps, args.guidance),
+        image=load_images([args.image])[0] if args.image else None,
     )
     states = np.unique(result)
     states = np.concatenate(([0], states[states != 0]))

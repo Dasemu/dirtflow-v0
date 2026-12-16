@@ -9,6 +9,7 @@ import torch
 
 from dirtflow import bundle, checkpoint
 from dirtflow.data import Dataset
+from dirtflow.sampling import Sampler, Settings
 from dirtflow.schema import Schema
 
 
@@ -263,6 +264,29 @@ class FakeText:
         return torch.randn(len(prompts), 7, 12, generator=generator)
 
 
+class FakeImage:
+    def encode(self, images):
+        return torch.randn(len(images), 9, 16, generator=torch.Generator())
+
+
+def sampler_for(root):
+    sampler = Sampler.__new__(Sampler)
+    sampler.root, sampler.device = root, torch.device("cpu")
+    sampler.models, sampler.schema, sampler.manifest = checkpoint.load_bundle(root)
+    sampler.text, sampler.image, sampler.image_encoder = FakeText(), FakeImage(), None
+    return sampler
+
+
+def material_canvas():
+    before = np.zeros((64, 64, 64), np.int64)
+    edit = np.zeros((64, 64, 64), bool)
+    edit[28:36, 28:36, 28:36] = True
+    observed = np.zeros_like(edit)
+    observed[24:40, 24:40, 24:40] = True
+    before[30:34, 30:32, 30:34] = 2
+    return before, edit, observed
+
+
 def rewrite(root, change):
     manifest = json.loads((root / "bundle.json").read_text())
     change(manifest)
@@ -362,6 +386,22 @@ def test_export_trains_image_projection(image_dir, image_models, tmp_path):
     )
     with pytest.raises(ValueError, match="incomplete"):
         checkpoint.export_bundle(image_dir, tmp_path / "partial", materials=path)
+
+
+def test_sampling_with_and_without_image(model_dir, image_dir):
+    before, edit, observed = material_canvas()
+    args = dict(task="material_only", settings=Settings(2, 2, 5.0))
+    text = sampler_for(model_dir).generate(before, edit, observed, "a wall", **args)
+    sampler = sampler_for(image_dir)
+    assert np.array_equal(
+        sampler.generate(before, edit, observed, "a wall", **args), text
+    )
+    image = np.zeros((20, 20, 3), np.uint8)
+    result = sampler.generate(before, edit, observed, "", image=image, **args)
+    assert result.shape == (64, 64, 64)
+    assert np.array_equal(result[~edit], before[~edit])
+    with pytest.raises(ValueError, match="upgraded bundle"):
+        sampler_for(model_dir).generate(before, edit, observed, "", image=image, **args)
 
 
 def test_prepare_encodes_optional_images(
