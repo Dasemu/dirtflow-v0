@@ -12,3 +12,6 @@ outputs/
 data/
 *.pt
 *.safetensors
+
+# Claude Code worktrees
+.claude/worktrees/
