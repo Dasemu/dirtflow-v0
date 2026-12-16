@@ -251,3 +251,119 @@ def test_train_resume_and_export_commands(model_dir, example, tmp_path):
     )
     _, _, result = checkpoint.load_bundle(exported)
     assert result["source_snapshot"] == "research-export"
+
+
+IDENTITY = dict(name="tiny", revision=None, channels=16, image_size=28, sha256="ab")
+
+
+def rewrite(root, change):
+    manifest = json.loads((root / "bundle.json").read_text())
+    change(manifest)
+    (root / "bundle.json").write_text(json.dumps(manifest))
+
+
+@pytest.fixture
+def image_dir(model_dir, tmp_path):
+    output = tmp_path / "image-bundle"
+    checkpoint.upgrade_bundle(model_dir, output, IDENTITY | dict(extra=1))
+    return output
+
+
+def test_upgrade_adds_zero_image_projections(model_dir, image_dir, models):
+    loaded, _, manifest = checkpoint.load_bundle(image_dir)
+    assert manifest["version"] == bundle.IMAGE_VERSION
+    assert manifest["model"]["image_encoder"] == IDENTITY
+    assert manifest["modules"]["structure_image"] == "image.pt"
+    assert manifest["module_weight_sets"]["blockstate_image"] == "live"
+    assert loaded.structure_image.weight.shape == (12, 16)
+    assert not loaded.blockstate_image.weight.any()
+    for name, value in models.state_dict().items():
+        torch.testing.assert_close(loaded.state_dict()[name], value)
+    original, _, _ = checkpoint.load_bundle(model_dir)
+    assert original.structure_image is None and original.stage_modules("materials") == (
+        "blockstate_flow",
+        "blockstate_extra",
+        "embedding",
+        "categorical_head",
+    )
+    with pytest.raises(ValueError, match="already has image"):
+        checkpoint.upgrade_bundle(image_dir, image_dir.parent / "again", IDENTITY)
+    with pytest.raises(FileExistsError):
+        checkpoint.upgrade_bundle(model_dir, image_dir, IDENTITY)
+
+
+@pytest.mark.parametrize(
+    "problem", ["version", "identity", "ownership", "width", "bytes", "v1-encoder"]
+)
+def test_image_bundle_validation_is_strict(model_dir, image_dir, problem):
+    root = image_dir
+    if problem == "version":
+        rewrite(root, lambda m: m.update(version=1))
+    elif problem == "identity":
+        rewrite(root, lambda m: m["model"]["image_encoder"].pop("sha256"))
+    elif problem == "ownership":
+        rewrite(root, lambda m: m["modules"].pop("blockstate_image"))
+    elif problem == "width":
+        rewrite(root, lambda m: m["model"]["image_encoder"].update(channels=8))
+    elif problem == "bytes":
+        (root / "image.pt").write_bytes(b"changed")
+    else:
+        root = model_dir
+        rewrite(root, lambda m: m["model"].update(image_encoder=IDENTITY))
+    with pytest.raises((ValueError, RuntimeError)):
+        checkpoint.load_bundle(root)
+
+
+def test_export_trains_image_projection(image_dir, image_models, tmp_path):
+    manifest = bundle.validate_bundle(image_dir)
+    names = image_models.stage_modules("materials")
+    assert names[-1] == "blockstate_image"
+    state = {
+        name: {
+            k: v.clone() for k, v in getattr(image_models, name).state_dict().items()
+        }
+        for name in names
+    }
+    state["blockstate_image"]["weight"].fill_(0.5)
+    path = tmp_path / "materials.pt"
+    torch.save(
+        dict(
+            format="dirtflow-training",
+            stage="materials",
+            model_config=manifest["model"],
+            bundle_sha256=bundle.sha256(image_dir / "bundle.json"),
+            modules=state,
+        ),
+        path,
+    )
+    output = tmp_path / "export"
+    checkpoint.export_bundle(image_dir, output, materials=path)
+    loaded, _, result = checkpoint.load_bundle(output)
+    assert result["version"] == bundle.IMAGE_VERSION
+    assert (loaded.blockstate_image.weight == 0.5).all()
+    assert not loaded.structure_image.weight.any()
+    del state["blockstate_image"]
+    torch.save(
+        dict(
+            format="dirtflow-training",
+            stage="materials",
+            model_config=manifest["model"],
+            bundle_sha256=bundle.sha256(image_dir / "bundle.json"),
+            modules=state,
+        ),
+        path,
+    )
+    with pytest.raises(ValueError, match="incomplete"):
+        checkpoint.export_bundle(image_dir, tmp_path / "partial", materials=path)
+
+
+def test_upgrade_command(model_dir, image_encoder_dir, tmp_path):
+    root = pathlib.Path(__file__).resolve().parents[1]
+    output = tmp_path / "upgraded"
+    command = [sys.executable, str(root / "upgrade.py"), "--bundle", str(model_dir)]
+    command += ["--image-encoder", str(image_encoder_dir), "--image-size", "28"]
+    subprocess.run(command + ["--output", str(output)], check=True, cwd=tmp_path)
+    loaded, _, manifest = checkpoint.load_bundle(output)
+    encoder = manifest["model"]["image_encoder"]
+    assert encoder["channels"] == 16 and encoder["image_size"] == 28
+    assert loaded.blockstate_image.weight.shape == (12, 16)

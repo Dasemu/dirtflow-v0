@@ -11,7 +11,7 @@ from torch.utils.checkpoint import checkpoint
 from .data import Example
 from .model import coordinates, features
 from .model.head import BlockStateHead
-from .model.network import MATERIALS, STRUCTURE, Models
+from .model.network import Models
 
 SIGMA = 1e-5
 
@@ -139,6 +139,7 @@ class TrainingLoss(nn.Module):
             self.blockstate_extra = models.blockstate_extra
             self.embedding = models.embedding
             self.categorical_head = models.categorical_head
+        self.names = models.stage_modules(stage)
 
     def forward(
         self, example: Example, presentations: int, seed: int
@@ -248,10 +249,9 @@ class TrainingLoss(nn.Module):
                 rng,
             )
         # Empty sparse examples still participate in every DDP reduction
-        names = STRUCTURE if self.stage == "structure" else MATERIALS
         total = total + sum(
             p.reshape(-1)[0] * 0
-            for name in names
+            for name in self.names
             for p in getattr(m, name).parameters()
         )
         return total, metrics

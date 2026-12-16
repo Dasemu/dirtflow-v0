@@ -13,7 +13,7 @@ from torch.nn.parallel import DistributedDataParallel
 
 from . import checkpoint
 from .data import Dataset, presentation_seed
-from .model.network import MATERIALS, STRUCTURE, Models
+from .model.network import Models
 from .objectives import TrainingLoss
 
 
@@ -217,7 +217,7 @@ def run(
         )
     else:
         optimizer = torch.optim.AdamW(groups, betas=(0.9, 0.95), eps=1e-8)
-    names = STRUCTURE if config.stage == "structure" else MATERIALS
+    names = models.stage_modules(config.stage)
     ema = (
         EMA(models, names, config)
         if rank == 0 and config.stage == "structure"

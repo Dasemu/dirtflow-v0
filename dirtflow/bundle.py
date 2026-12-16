@@ -10,6 +10,8 @@ import struct
 
 FORMAT = "dirtflow-engine-bundle"
 VERSION = 1
+# Version 2 adds one zero-initialized image projection per stage
+IMAGE_VERSION = 2
 STAGE1 = (
     "context_encoder",
     "structure_flow",
@@ -19,6 +21,20 @@ STAGE1 = (
     "ss_decoder",
 )
 STAGE2 = ("blockstate_flow", "blockstate_extra", "embedding", "categorical_head")
+IMAGE_ENCODER = {"name", "revision", "channels", "image_size", "sha256"}
+
+
+def same_encoder(a: dict | None, b: dict | None) -> bool:
+    """Compares weights, width and resolution; names and revisions may differ."""
+    keys = ("channels", "image_size", "sha256")
+    return a is not None and b is not None and all(a[k] == b[k] for k in keys)
+
+
+def stage_modules(manifest: dict) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Returns the modules each stage owns in this bundle version."""
+    if manifest.get("version") == IMAGE_VERSION:
+        return STAGE1 + ("structure_image",), STAGE2 + ("blockstate_image",)
+    return STAGE1, STAGE2
 
 
 def inference_policy(manifest: dict) -> dict:
@@ -69,22 +85,39 @@ def validate_bundle(root: str | pathlib.Path) -> dict:
     """Validates the manifest and every referenced byte before model loading."""
     root = pathlib.Path(root).resolve()
     manifest = json.loads((root / "bundle.json").read_text())
-    if manifest.get("format") != FORMAT or manifest.get("version") != VERSION:
+    if manifest.get("format") != FORMAT or manifest.get("version") not in (
+        VERSION,
+        IMAGE_VERSION,
+    ):
         raise ValueError("unsupported inference bundle")
     inference_policy(manifest)
+    encoder = manifest.get("model", {}).get("image_encoder")
+    if (manifest["version"] == IMAGE_VERSION) != (encoder is not None):
+        raise ValueError("only version 2 bundles carry an image encoder")
+    if encoder is not None and (
+        not isinstance(encoder, dict)
+        or set(encoder) != IMAGE_ENCODER
+        or type(encoder["channels"]) is not int
+        or encoder["channels"] < 1
+        or type(encoder["image_size"]) is not int
+        or encoder["image_size"] < 1
+        or not isinstance(encoder["sha256"], str)
+    ):
+        raise ValueError("invalid image encoder identity")
+    stage1, stage2 = stage_modules(manifest)
     policy = manifest.get("weight_set")
     if policy not in {"ema", "ema+live-stage2-head", "stage1-ema+stage2-live"}:
         raise ValueError("bundle requires an explicit supported weight policy")
-    expected_weights = dict.fromkeys(STAGE1 + STAGE2, "ema")
+    expected_weights = dict.fromkeys(stage1 + stage2, "ema")
     if policy == "ema+live-stage2-head":
         expected_weights["categorical_head"] = "live"
     elif policy == "stage1-ema+stage2-live":
-        expected_weights.update(dict.fromkeys(STAGE2, "live"))
+        expected_weights.update(dict.fromkeys(stage2, "live"))
     module_weights = manifest.get("module_weight_sets")
     if policy != "ema" or module_weights is not None:
         if module_weights != expected_weights:
             raise ValueError("module weight sets disagree with the declared policy")
-    if set(manifest["modules"]) != set(STAGE1 + STAGE2):
+    if set(manifest["modules"]) != set(stage1 + stage2):
         raise ValueError("bundle must explicitly own every inference module")
     assets = manifest["assets"]
     for key in ("registry", "schema", "mapping", "text_encoder"):

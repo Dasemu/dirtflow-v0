@@ -1,0 +1,48 @@
+import numpy as np
+import pytest
+import torch
+
+from dirtflow.image import ImageEncoder, load_images
+
+
+def test_encoder_tokens_and_identity(image_encoder_dir, tmp_path):
+    encoder = ImageEncoder(str(image_encoder_dir), "cpu")
+    assert encoder.image_size == 28
+    path = tmp_path / "view.png"
+    from PIL import Image
+
+    Image.fromarray(np.full((30, 50, 4), 200, np.uint8)).save(path)
+    images = load_images([path]) + [np.zeros((20, 20, 3), np.uint8)]
+    tokens = encoder.encode(images)
+    assert tokens.shape == (2, 1 + 4 + 4, 16) and not tokens.requires_grad
+    identity = encoder.identity
+    assert identity["channels"] == 16 and identity["image_size"] == 28
+    again = ImageEncoder(str(image_encoder_dir), "cpu", image_size=28)
+    assert again.identity["sha256"] == identity["sha256"]
+    assert ImageEncoder(str(image_encoder_dir), "cpu", 42).encode(images).shape[1] == 14
+    encoder.check(identity)
+    with pytest.raises(ValueError, match="width 16 differs"):
+        encoder.check(identity | dict(channels=12))
+    with pytest.raises(ValueError, match="weights or resolution"):
+        encoder.check(identity | dict(sha256="0" * 64))
+    with pytest.raises(ValueError, match="multiple of 14"):
+        ImageEncoder(str(image_encoder_dir), "cpu", 30)
+
+
+def test_zero_initialized_image_tokens_measure_attention_dilution(image_models):
+    """Zero tokens carry no values but take attention weight from the text."""
+    for name in ("structure_image", "blockstate_image"):
+        projection = getattr(image_models, name)
+        assert not projection.weight.any() and not projection.bias.any()
+    torch.manual_seed(0)
+    text = torch.randn(1, 7, 12)
+    tokens = image_models.structure_image(torch.randn(1, 9, 16))
+    assert not tokens.any()
+    x, time = torch.randn(1, 32, 2, 2, 2), torch.tensor([500.0])
+    flow = image_models.structure_flow.eval()
+    with torch.no_grad():
+        alone = flow(x, time, text)
+        joint = flow(x, time, torch.cat((text, tokens), 1))
+    deviation = float((joint - alone).norm() / alone.norm())
+    # About 0.1 for this random model; exact equality would need attention changes
+    assert 0 < deviation < 0.5

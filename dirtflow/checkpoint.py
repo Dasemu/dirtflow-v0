@@ -9,7 +9,7 @@ import shutil
 import torch
 
 from . import bundle
-from .model.network import MATERIALS, STRUCTURE, Models
+from .model.network import MATERIALS, STRUCTURE, Models, image_projections
 from .schema import Schema
 
 
@@ -90,8 +90,9 @@ def export_bundle(
         ] != bundle.sha256(source / "bundle.json"):
             raise ValueError("checkpoint model or source bundle differs")
         selected = saved["ema"] if stage == "structure" else saved["modules"]
-        expected = STRUCTURE if stage == "structure" else MATERIALS
-        if set(selected) != set(expected):
+        names = STRUCTURE if stage == "structure" else MATERIALS
+        expected = {name for name in names if name in manifest["modules"]}
+        if set(selected) != expected:
             raise ValueError(f"incomplete or unexpected {stage} weights")
         updates.update(selected)
     write_bundle(source, destination, updates, "research-export")
@@ -148,9 +149,10 @@ def write_bundle(
         target.parent.mkdir(parents=True, exist_ok=True)
         torch.save(payload, target)
         result["files"][relative] = bundle.sha256(target)
+    stage1, stage2 = bundle.stage_modules(manifest)
     result["weight_set"] = "stage1-ema+stage2-live"
-    result["module_weight_sets"] = dict.fromkeys(bundle.STAGE1, "ema") | dict.fromkeys(
-        bundle.STAGE2, "live"
+    result["module_weight_sets"] = dict.fromkeys(stage1, "ema") | dict.fromkeys(
+        stage2, "live"
     )
     if updates:
         result["source_snapshot"] = snapshot
@@ -158,6 +160,50 @@ def write_bundle(
             "parent_bundle_sha256": bundle.sha256(source / "bundle.json"),
             **(lineage or {}),
         }
+    (destination / "bundle.json").write_text(json.dumps(result, indent=2) + "\n")
+    bundle.validate_bundle(destination)
+
+
+def upgrade_bundle(
+    source: pathlib.Path, destination: pathlib.Path, encoder: dict
+) -> None:
+    """Adds zero-initialized image projections to a version 1 bundle.
+
+    The image encoder is referenced by its identity, not copied. Every other
+    file is copied unchanged; the projections are stored in `image.pt`.
+    """
+    manifest = bundle.validate_bundle(source)
+    if manifest["version"] != bundle.VERSION:
+        raise ValueError("bundle already has image projections")
+    if destination.exists():
+        raise FileExistsError(destination)
+    payload = "image.pt"
+    if payload in manifest["files"]:
+        raise ValueError(f"bundle already contains {payload}")
+    result = copy.deepcopy(manifest)
+    result["version"] = bundle.IMAGE_VERSION
+    result["model"]["image_encoder"] = {k: encoder[k] for k in bundle.IMAGE_ENCODER}
+    projections = image_projections(result["model"])
+    destination.mkdir(parents=True)
+    for relative in manifest["files"]:
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / relative, target)
+    torch.save(
+        dict(modules={name: p.state_dict() for name, p in projections.items()}),
+        destination / payload,
+    )
+    result["files"][payload] = bundle.sha256(destination / payload)
+    result["modules"].update(dict.fromkeys(projections, payload))
+    sets = manifest.get("module_weight_sets")
+    if sets is not None:
+        result["module_weight_sets"].update(
+            structure_image=sets["structure_flow"],
+            blockstate_image=sets["blockstate_flow"],
+        )
+    result.setdefault("lineage", {})["image_upgrade"] = dict(
+        parent_bundle_sha256=bundle.sha256(source / "bundle.json")
+    )
     (destination / "bundle.json").write_text(json.dumps(result, indent=2) + "\n")
     bundle.validate_bundle(destination)
 

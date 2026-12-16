@@ -232,6 +232,20 @@ def test_lr_ema_and_decay_policy(models):
     assert entries["structure_flow.input_layer.weight"]["base_lr"] == config.backbone_lr
 
 
+@pytest.mark.parametrize("stage", ["structure", "materials"])
+def test_image_projection_uses_new_learning_rate(image_models, stage):
+    config = dataclasses.replace(cpu_config(), stage=stage)
+    image_models.train_stage(stage, "cpu")
+    groups = training.parameter_groups(image_models, config)
+    entries = {name: group for group in groups for name in group["param_names"]}
+    name = "structure_image" if stage == "structure" else "blockstate_image"
+    assert entries[f"{name}.weight"]["base_lr"] == config.new_lr
+    assert entries[f"{name}.weight"]["weight_decay"] == config.weight_decay
+    assert entries[f"{name}.bias"]["weight_decay"] == 0
+    other = "blockstate_image" if stage == "structure" else "structure_image"
+    assert f"{other}.weight" not in entries
+
+
 def test_dataset_rejects_changed_payload(tmp_path, example):
     data = write_dataset(tmp_path, example)
     (tmp_path / "example.npz").write_bytes(b"changed")
