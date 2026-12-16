@@ -19,6 +19,7 @@ class Example:
     State arrays are int64 [R,R,R]; masks are boolean with the same shape.
     `text` and `null_text` contain frozen CLIP features [77,768]. Smaller
     canvases and text widths can be used with correspondingly smaller models.
+    Optional `image` holds one view's frozen image-encoder tokens [N,C].
     """
 
     before: torch.Tensor
@@ -33,6 +34,7 @@ class Example:
     fragment: bool = False
     domain: int = 0
     active: torch.Tensor | None = None
+    image: torch.Tensor | None = None
 
     def validate(self, vocab_size: int) -> None:
         shape = self.before.shape
@@ -72,6 +74,13 @@ class Example:
             or not torch.isfinite(self.null_text).all()
         ):
             raise ValueError("text features must be finite floating-point values")
+        if self.image is not None and (
+            self.image.ndim != 2
+            or not self.image.shape[0]
+            or not self.image.is_floating_point()
+            or not torch.isfinite(self.image).all()
+        ):
+            raise ValueError("image features must be a finite token matrix [N,C]")
         if (
             self.task == 5
             and ((self.before != 0) != (self.target != 0))[self.edit].any()
@@ -104,7 +113,11 @@ class Dataset:
     """
 
     def __init__(
-        self, path: pathlib.Path, vocab_size: int, asset_hashes: dict | None = None
+        self,
+        path: pathlib.Path,
+        vocab_size: int,
+        asset_hashes: dict | None = None,
+        image_encoder: dict | None = None,
     ) -> None:
         self.root = path.resolve().parent
         raw = path.read_bytes()
@@ -124,6 +137,12 @@ class Dataset:
                 raise ValueError(
                     "prepared data uses a different registry or text encoder"
                 )
+            if (
+                asset_hashes is not None
+                and "image_encoder" in metadata
+                and not bundle.same_encoder(metadata["image_encoder"], image_encoder)
+            ):
+                raise ValueError("prepared images use a different image encoder")
             if "null_text_sha256" in metadata:
                 if (
                     bundle.sha256(self.root / "null_text.npy")
@@ -231,6 +250,9 @@ class Dataset:
                 )
             caption = int(rng.integers(len(arrays["text"])))
             values.update(text=arrays["text"][caption], null_text=arrays["null_text"])
+            if "image" in arrays:
+                view = int(rng.integers(len(arrays["image"])))
+                values["image"] = arrays["image"][view]
             if stage == "materials":
                 occupied = (values["target"] != 0) & values["edit"]
                 added = (
@@ -258,6 +280,7 @@ class Dataset:
             text=tensors["text"],
             null_text=tensors["null_text"],
             active=tensors.get("active"),
+            image=tensors["image"].float() if "image" in tensors else None,
             task=TASK_NAMES.index(row["task"]),
             style=row.get("style", 5),
             score=row.get("score", -1.0),

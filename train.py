@@ -40,7 +40,12 @@ def main() -> None:
             key: manifest["files"][manifest["assets"][key]]
             for key in ("registry", "schema", "mapping", "clip_manifest")
         }
-        dataset = Dataset(args.data, len(schema.states), assets)
+        dataset = Dataset(
+            args.data,
+            len(schema.states),
+            assets,
+            manifest["model"].get("image_encoder"),
+        )
         training.run(
             models,
             dataset,

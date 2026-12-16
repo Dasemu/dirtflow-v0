@@ -8,6 +8,7 @@ import pytest
 import torch
 
 from dirtflow import bundle, checkpoint
+from dirtflow.data import Dataset
 from dirtflow.schema import Schema
 
 
@@ -256,6 +257,12 @@ def test_train_resume_and_export_commands(model_dir, example, tmp_path):
 IDENTITY = dict(name="tiny", revision=None, channels=16, image_size=28, sha256="ab")
 
 
+class FakeText:
+    def encode(self, prompts):
+        generator = torch.Generator().manual_seed(len(prompts[0]))
+        return torch.randn(len(prompts), 7, 12, generator=generator)
+
+
 def rewrite(root, change):
     manifest = json.loads((root / "bundle.json").read_text())
     change(manifest)
@@ -355,6 +362,67 @@ def test_export_trains_image_projection(image_dir, image_models, tmp_path):
     )
     with pytest.raises(ValueError, match="incomplete"):
         checkpoint.export_bundle(image_dir, tmp_path / "partial", materials=path)
+
+
+def test_prepare_encodes_optional_images(
+    model_dir, image_encoder_dir, tmp_path, monkeypatch
+):
+    from PIL import Image
+
+    import prepare
+    from dirtflow import voxel
+    from dirtflow.image import ImageEncoder
+
+    identity = ImageEncoder(str(image_encoder_dir), "cpu").identity
+    attention = dict(use_attention_mask=False)
+    rewrite(model_dir, lambda m: m["model"].update(text_encoder=attention))
+    upgraded = tmp_path / "upgraded"
+    # A local copy can stand in for the recorded hub id and revision
+    recorded = identity | dict(name="hub/id", revision="0123abc")
+    checkpoint.upgrade_bundle(model_dir, upgraded, recorded)
+    sources = tmp_path / "sources"
+    (sources / "views").mkdir(parents=True)
+    rows = []
+    for i in range(2):
+        tensor = voxel.Tensor(
+            (0, 0, 0), (2, 2, 2), ["minecraft:air", "stone"], [i], [1]
+        )
+        (sources / f"{i}.voxel").write_bytes(voxel.encode(tensor))
+        rows.append(dict(path=f"{i}.voxel", captions=["a block"]))
+    for view in range(3):
+        Image.new("RGB", (40, 30), (view * 80, 0, 0)).save(
+            sources / "views" / f"{view}.png"
+        )
+    rows[1]["images"] = [f"views/{view}.png" for view in range(3)]
+    (sources / "list.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
+    monkeypatch.setattr(prepare, "TextEncoder", lambda *args: FakeText())
+    for name, extra in (("plain", []), ("image", ["--image-encoder"])):
+        if extra:
+            extra.append(str(image_encoder_dir))
+        command = ["prepare.py", "--sources", str(sources / "list.jsonl")]
+        command += ["--bundle", str(upgraded), "--device", "cpu"]
+        command += ["--output", str(tmp_path / name), *extra]
+        monkeypatch.setattr(sys, "argv", command)
+        prepare.main()
+    plain = json.loads((tmp_path / "plain" / "metadata.json").read_text())
+    metadata = json.loads((tmp_path / "image" / "metadata.json").read_text())
+    assert "image_encoder" not in plain
+    assert bundle.same_encoder(metadata["image_encoder"], identity)
+    for i in range(2):
+        with np.load(tmp_path / "image" / f"{i:07d}.npz") as archive:
+            assert ("image" in archive) == (i == 1)
+            if i == 1:
+                assert archive["image"].shape == (3, 9, 16)
+                assert archive["image"].dtype == np.float16
+        with np.load(tmp_path / "plain" / f"{i:07d}.npz") as archive:
+            assert sorted(archive) == ["source", "text"]
+    manifest = bundle.validate_bundle(upgraded)
+    assets = {
+        key: manifest["files"][manifest["assets"][key]]
+        for key in ("registry", "schema", "mapping", "clip_manifest")
+    }
+    data = Dataset(tmp_path / "image" / "index.jsonl", 4, assets, identity)
+    assert any(data.sample(seed).image is not None for seed in range(8))
 
 
 def test_upgrade_command(model_dir, image_encoder_dir, tmp_path):

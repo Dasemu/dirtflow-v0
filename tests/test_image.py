@@ -1,3 +1,5 @@
+import dataclasses
+
 import numpy as np
 import pytest
 import torch
@@ -27,6 +29,17 @@ def test_encoder_tokens_and_identity(image_encoder_dir, tmp_path):
         encoder.check(identity | dict(sha256="0" * 64))
     with pytest.raises(ValueError, match="multiple of 14"):
         ImageEncoder(str(image_encoder_dir), "cpu", 30)
+
+
+def test_example_validates_image_tokens(example):
+    dataclasses.replace(example, image=torch.randn(9, 16)).validate(4)
+    for image in (torch.randn(2, 9, 16), torch.zeros(0, 16), torch.ones(9, 16).long()):
+        with pytest.raises(ValueError, match="image features"):
+            dataclasses.replace(example, image=image).validate(4)
+    image = torch.randn(9, 16)
+    image[0, 0] = torch.inf
+    with pytest.raises(ValueError, match="image features"):
+        dataclasses.replace(example, image=image).validate(4)
 
 
 def test_zero_initialized_image_tokens_measure_attention_dilution(image_models):
