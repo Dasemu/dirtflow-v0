@@ -7,7 +7,7 @@ import safetensors.torch
 import torch
 
 from cobbleflow import bundle, checkpoint
-from cobbleflow.model.network import MATERIALS, STRUCTURE, Models
+from cobbleflow.model.network import Models
 from cobbleflow.schema import Schema
 
 
@@ -40,7 +40,11 @@ def main() -> None:
     checkpoint.write_bundle(
         args.bundle,
         args.output,
-        {name: getattr(fresh, name).state_dict() for name in STRUCTURE + MATERIALS},
+        {
+            name: getattr(fresh, name).state_dict()
+            for stage in ("structure", "materials")
+            for name in fresh.stage_modules(stage)
+        },
         "trellis-initialization",
         dict(
             structure_flow_sha256=bundle.sha256(args.structure_flow),

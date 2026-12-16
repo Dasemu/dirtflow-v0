@@ -11,8 +11,33 @@ from .head import BlockStateHead
 from .sparse_flow import BlockStateFlowModel
 from .structure import StructureFlowModel
 
-STRUCTURE = ("context_encoder", "structure_flow", "structure_extra")
-MATERIALS = ("blockstate_flow", "blockstate_extra", "embedding", "categorical_head")
+STRUCTURE = ("context_encoder", "structure_flow", "structure_extra", "structure_image")
+MATERIALS = (
+    "blockstate_flow",
+    "blockstate_extra",
+    "embedding",
+    "categorical_head",
+    "blockstate_image",
+)
+IMAGE = ("structure_image", "blockstate_image")
+
+
+def image_projections(config: dict) -> dict[str, nn.Linear]:
+    """Zero-initialized maps from image tokens to each flow's text width.
+
+    Present only when the model config names an image encoder. Zero tokens add
+    no values, but they still receive attention weight beside the text tokens.
+    """
+    if "image_encoder" not in config:
+        return {}
+    channels = config["image_encoder"]["channels"]
+    projections = {}
+    for name, flow in zip(IMAGE, ("structure_flow", "blockstate_flow")):
+        projection = nn.Linear(channels, config[flow].get("cond_channels", 768))
+        nn.init.zeros_(projection.weight)
+        nn.init.zeros_(projection.bias)
+        projections[name] = projection
+    return projections
 
 
 class Models(nn.Module):
@@ -90,6 +115,14 @@ class Models(nn.Module):
         )
         self.structure_extra = ExtraConditioning(structure["model_channels"])
         self.blockstate_extra = ExtraConditioning(materials["model_channels"])
+        image = image_projections(config)
+        self.structure_image: nn.Linear | None = image.get("structure_image")
+        self.blockstate_image: nn.Linear | None = image.get("blockstate_image")
+
+    def stage_modules(self, stage: str) -> tuple[str, ...]:
+        """Names the trainable modules of one stage that this model contains."""
+        names = {"structure": STRUCTURE, "materials": MATERIALS}[stage]
+        return tuple(name for name in names if getattr(self, name) is not None)
 
     def train_stage(self, stage: str, device: torch.device | str) -> None:
         """Freezes the other stage and places only the required modules on device."""

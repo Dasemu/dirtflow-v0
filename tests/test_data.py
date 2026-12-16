@@ -70,6 +70,75 @@ def test_prepared_identity_binds_assets_null_and_metadata(sources):
         Dataset(index, 4)
 
 
+def add_images(index, rows=(0, 2)):
+    """Copies the prepared data and adds three float16 views [3,5,16] to rows."""
+    root = index.parent / "with-images"
+    root.mkdir()
+    records = [json.loads(line) for line in index.read_text().splitlines()]
+    views = {}
+    for i, row in enumerate(records):
+        with np.load(index.parent / row["path"]) as archive:
+            arrays = dict(archive)
+        if i in rows:
+            views[i] = np.random.default_rng(i).normal(size=(3, 5, 16))
+            arrays["image"] = views[i].astype(np.float16)
+        np.savez_compressed(root / row["path"], **arrays)
+        row["sha256"] = bundle.sha256(root / row["path"])
+    for name in ("null_text.npy", "metadata.json"):
+        (root / name).write_bytes((index.parent / name).read_bytes())
+    (root / "index.jsonl").write_text("\n".join(json.dumps(r) for r in records))
+    return root / "index.jsonl", views
+
+
+@pytest.mark.parametrize("stage", ["structure", "materials"])
+def test_image_views_leave_other_draws_unchanged(sources, stage):
+    index, metadata = sources
+    plain = Dataset(index, 4, metadata["assets"])
+    images, views = add_images(index)
+    data = Dataset(images, 4, metadata["assets"])
+    seen = set()
+    for seed in range(24):
+        a, b = plain.sample(seed, stage=stage), data.sample(seed, stage=stage)
+        assert a.image is None
+        same = all(
+            torch.equal(getattr(a, name), getattr(b, name))
+            for name in ("before", "target", "edit", "observed", "text", "null_text")
+        )
+        if b.image is None:
+            assert same and a.task == b.task
+            assert (a.active is None) == (b.active is None)
+            assert a.active is None or torch.equal(a.active, b.active)
+            continue
+        # The view is drawn last for structure; materials draw more afterwards
+        if stage == "structure":
+            assert same and a.task == b.task
+        assert b.image.dtype == torch.float32 and b.image.shape == (5, 16)
+        match = [
+            (row, view)
+            for row, v in views.items()
+            for view in range(3)
+            if torch.equal(
+                torch.from_numpy(v[view].astype(np.float16)).float(), b.image
+            )
+        ]
+        assert len(match) == 1
+        seen.add(match[0])
+        assert torch.equal(data.sample(seed, stage=stage).image, b.image)
+    assert len(seen) >= 3
+
+
+def test_prepared_images_bind_encoder_identity(sources):
+    index, metadata = sources
+    identity = dict(name="a", revision=None, channels=16, image_size=28, sha256="1")
+    metadata["image_encoder"] = identity
+    (index.parent / "metadata.json").write_text(json.dumps(metadata))
+    Dataset(index, 4)
+    Dataset(index, 4, metadata["assets"], identity | dict(name="b"))
+    for other in (None, identity | dict(sha256="2"), identity | dict(image_size=56)):
+        with pytest.raises(ValueError, match="image encoder"):
+            Dataset(index, 4, metadata["assets"], other)
+
+
 def test_large_thin_object_survives_fitting():
     source = np.zeros((200, 5, 100), dtype=np.int64)
     source[:, 2, 49] = 3

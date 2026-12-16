@@ -1,4 +1,7 @@
-"""Prepare complete block grids and frozen CLIP features for online task sampling."""
+"""Prepare complete block grids and frozen CLIP features for online task sampling.
+
+With --image-encoder, the optional `images` of each source row are encoded too.
+"""
 
 import argparse
 import json
@@ -7,6 +10,7 @@ import pathlib
 import numpy as np
 
 from cobbleflow import bundle, voxel
+from cobbleflow.image import ImageEncoder, load_images
 from cobbleflow.schema import Schema
 from cobbleflow.text import TextEncoder
 
@@ -17,9 +21,13 @@ def main() -> None:
         "--sources",
         type=pathlib.Path,
         required=True,
-        help="JSONL: path, captions, optional score, weight and domain",
+        help="JSONL: path, captions, optional score, weight, domain and images",
     )
     parser.add_argument("--bundle", type=pathlib.Path, required=True)
+    parser.add_argument(
+        "--image-encoder",
+        help="Local path or hub id of the bundle's image encoder; enables images",
+    )
     parser.add_argument("--output", type=pathlib.Path, required=True)
     parser.add_argument("--device", default="cuda")
     args = parser.parse_args()
@@ -33,6 +41,18 @@ def main() -> None:
         manifest["model"]["text_encoder"]["use_attention_mask"],
     )
     null = text.encode([""])[0].cpu().float().numpy()
+    image = None
+    if args.image_encoder is not None:
+        expected = manifest["model"].get("image_encoder")
+        if expected is None:
+            raise ValueError("encoding images requires an upgraded bundle")
+        image = ImageEncoder(
+            args.image_encoder,
+            args.device,
+            expected["image_size"],
+            expected["revision"],
+        )
+        image.check(expected)
     rows = [
         json.loads(line)
         for line in args.sources.read_text().splitlines()
@@ -49,6 +69,8 @@ def main() -> None:
     metadata = dict(
         assets=assets, null_text_sha256=bundle.sha256(args.output / "null_text.npy")
     )
+    if image is not None:
+        metadata["image_encoder"] = image.identity
     (args.output / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
     with (args.output / "index.jsonl").open("w") as index:
         for i, row in enumerate(rows):
@@ -67,8 +89,20 @@ def main() -> None:
             ):
                 raise ValueError("captions must contain one to five nonempty strings")
             encoded = text.encode(captions).cpu().float().numpy()
+            arrays = dict(source=source, text=encoded)
+            if image is not None and row.get("images"):
+                views = load_images(
+                    [
+                        bundle.local_path(args.sources.resolve().parent, view)
+                        for view in row["images"]
+                    ]
+                )
+                # Half precision halves the cache: [V,N,C] tokens for every view
+                arrays["image"] = image.encode(views).cpu().half().numpy()
+                if not np.isfinite(arrays["image"]).all():
+                    raise ValueError(f"image features overflow float16: {i}")
             path = args.output / f"{i:07d}.npz"
-            np.savez_compressed(path, source=source, text=encoded)
+            np.savez_compressed(path, **arrays)
             record = dict(
                 kind="source",
                 path=path.name,

@@ -21,11 +21,13 @@ from cobbleflow.objectives import (
 
 def write_dataset(path, example):
     archive = path / "example.npz"
+    names = ("before", "target", "edit", "observed", "text", "null_text", "image")
     np.savez_compressed(
         archive,
         **{
             name: getattr(example, name).numpy()
-            for name in ("before", "target", "edit", "observed", "text", "null_text")
+            for name in names
+            if getattr(example, name) is not None
         },
     )
     index = path / "index.jsonl"
@@ -149,6 +151,47 @@ def test_training_loss_updates_only_selected_stage(models, example, stage):
     assert all(p.grad is None for p in models.parameters() if not p.requires_grad)
 
 
+@pytest.mark.parametrize("stage", ["structure", "materials"])
+def test_text_only_loss_ignores_image_capability(models, image_models, example, stage):
+    for seed in range(4):
+        losses = []
+        for candidate in (models, image_models):
+            candidate.train_stage(stage, "cpu")
+            losses.append(TrainingLoss(candidate, stage)(example, 40_000, seed)[0])
+        assert torch.equal(*losses)
+
+
+def models_without_image(models):
+    models = copy.deepcopy(models)
+    models.structure_image = models.blockstate_image = None
+    return models
+
+
+@pytest.mark.parametrize("stage", ["structure", "materials"])
+def test_training_loss_with_image_tokens(image_models, example, stage):
+    image_models.train_stage(stage, "cpu")
+    projection = (
+        image_models.structure_image
+        if stage == "structure"
+        else image_models.blockstate_image
+    )
+    with_image = dataclasses.replace(example, image=torch.randn(9, 16))
+    loss_module = TrainingLoss(image_models, stage)
+    # Seed 0 draws a mode with image tokens for both stages
+    loss, _ = loss_module(with_image, 40_000, 0)
+    loss.backward()
+    assert torch.isfinite(loss)
+    assert projection.weight.grad is not None and projection.weight.grad.any()
+    assert all(
+        p.grad is not None and torch.isfinite(p.grad).all()
+        for p in image_models.parameters()
+        if p.requires_grad
+    )
+    text_only = TrainingLoss(models_without_image(image_models), stage)
+    with pytest.raises(ValueError, match="no projection"):
+        text_only(with_image, 40_000, 0)
+
+
 def test_empty_material_example_has_zero_loss(models, example):
     empty = dataclasses.replace(
         example,
@@ -167,8 +210,14 @@ def test_empty_material_example_has_zero_loss(models, example):
     )
 
 
+@pytest.mark.parametrize("image", [False, True])
 @pytest.mark.parametrize("stage", ["structure", "materials"])
-def test_resume_matches_uninterrupted(models, example, tmp_path, stage):
+def test_resume_matches_uninterrupted(
+    models, image_models, example, tmp_path, stage, image
+):
+    if image:
+        models = image_models
+        example = dataclasses.replace(example, image=torch.randn(9, 16))
     data = write_dataset(tmp_path, example)
     config = cpu_config(stage)
     uninterrupted, interrupted, resumed = [copy.deepcopy(models) for _ in range(3)]
@@ -195,6 +244,11 @@ def test_resume_matches_uninterrupted(models, example, tmp_path, stage):
     )
     a, b = [torch.load(p, weights_only=True) for p in (full, final)]
     assert a["presentations"] == b["presentations"] == 12
+    assert set(a["modules"]) == set(models.stage_modules(stage))
+    if image:
+        name = "structure_image" if stage == "structure" else "blockstate_image"
+        assert a["modules"][name]["weight"].any()
+        assert set(a["ema"]) == (set(a["modules"]) if stage == "structure" else set())
     assert a["ema_last"] == b["ema_last"]
     for group in ("modules", "ema"):
         for name, state in a[group].items():
@@ -230,6 +284,20 @@ def test_lr_ema_and_decay_policy(models):
     assert entries["context_encoder.embedding.weight"]["weight_decay"] == 0
     assert entries["structure_extra.task_emb.weight"]["weight_decay"] == 0
     assert entries["structure_flow.input_layer.weight"]["base_lr"] == config.backbone_lr
+
+
+@pytest.mark.parametrize("stage", ["structure", "materials"])
+def test_image_projection_uses_new_learning_rate(image_models, stage):
+    config = dataclasses.replace(cpu_config(), stage=stage)
+    image_models.train_stage(stage, "cpu")
+    groups = training.parameter_groups(image_models, config)
+    entries = {name: group for group in groups for name in group["param_names"]}
+    name = "structure_image" if stage == "structure" else "blockstate_image"
+    assert entries[f"{name}.weight"]["base_lr"] == config.new_lr
+    assert entries[f"{name}.weight"]["weight_decay"] == config.weight_decay
+    assert entries[f"{name}.bias"]["weight_decay"] == 0
+    other = "blockstate_image" if stage == "structure" else "structure_image"
+    assert f"{other}.weight" not in entries
 
 
 def test_dataset_rejects_changed_payload(tmp_path, example):

@@ -3,11 +3,13 @@
 import dataclasses
 import math
 import pathlib
+from typing import Any
 
 import numpy as np
 import torch
 
 from . import checkpoint
+from .image import ImageEncoder
 from .model import features
 from .model.network import MATERIALS, STRUCTURE
 from .objectives import clean_estimate, interpolate
@@ -33,7 +35,13 @@ class Settings:
 class Sampler:
     """Loads one bundle; each generation owns its noise and coordinate cache."""
 
-    def __init__(self, path: str | pathlib.Path, device: str = "cuda") -> None:
+    def __init__(
+        self,
+        path: str | pathlib.Path,
+        device: str = "cuda",
+        image_encoder: str | None = None,
+    ) -> None:
+        """`image_encoder` overrides where the bundle's recorded encoder loads from."""
         self.root = pathlib.Path(path)
         self.device = torch.device(device)
         if self.device.type == "cuda" and (
@@ -51,6 +59,24 @@ class Sampler:
             str(self.device),
             self.manifest["model"]["text_encoder"]["use_attention_mask"],
         )
+        self.image_encoder = image_encoder
+        self.image: ImageEncoder | None = None
+
+    def encode_image(self, image: Any) -> torch.Tensor:
+        """Loads the verified image encoder on first use; returns tokens [1,N,C]."""
+        expected = self.manifest["model"].get("image_encoder")
+        if expected is None:
+            raise ValueError("image conditioning requires an upgraded bundle")
+        if self.image is None:
+            encoder = ImageEncoder(
+                self.image_encoder or expected["name"],
+                str(self.device),
+                expected["image_size"],
+                expected["revision"],
+            )
+            encoder.check(expected)
+            self.image = encoder
+        return self.image.encode([image])
 
     def _place(self, stage: str) -> None:
         names = (
@@ -72,12 +98,15 @@ class Sampler:
         seed: int = 0,
         task: str = "scratch_void",
         settings: Settings = Settings(),
+        image: Any = None,
     ) -> np.ndarray:
         """Returns legal registry IDs [64,64,64] without placement postprocessing.
 
         Arrays use XYZ axes, int64 states and boolean masks. Both guidance
         branches retain observations. The final head uses the last conditioned
-        trunk features, with no extra network call at time zero.
+        trunk features, with no extra network call at time zero. An optional
+        `image` (PIL image or HWC uint8 array) appends its projected tokens to
+        the conditional branch's text tokens; the prompt may then be empty.
         """
         if (
             before.shape != (64, 64, 64)
@@ -111,6 +140,12 @@ class Sampler:
         m = self.models
         rng = torch.Generator(self.device).manual_seed(seed)
         null, text = [self.text.encode([p]) for p in ("", prompt)]
+        tokens = None if image is None else self.encode_image(image)
+
+        def conditional(projection):
+            if tokens is None:
+                return text
+            return torch.cat((text, projection(tokens).to(text.dtype)), 1)
 
         def extra(module):
             with torch.autocast(self.device.type, enabled=False):
@@ -131,6 +166,7 @@ class Sampler:
                 self._place("structure")
                 context = m.context_encoder(canvas[None], mask[None], seen[None])
                 conditioning = extra(m.structure_extra)
+                cond = conditional(m.structure_image)
                 z = torch.randn(1, 8, 16, 16, 16, device=self.device, generator=rng)
                 previous = torch.zeros_like(z)
                 times = torch.linspace(1, 0, settings.structure_steps + 1)
@@ -138,7 +174,7 @@ class Sampler:
                     x = torch.cat((z, context, previous), dim=1)
                     time = torch.tensor([t * 1000], device=self.device)
                     v_null, v_text = [
-                        m.structure_flow(x, time, c, conditioning) for c in (null, text)
+                        m.structure_flow(x, time, c, conditioning) for c in (null, cond)
                     ]
                     velocity = v_null + settings.guidance * (v_text - v_null)
                     previous = clean_estimate(z, velocity, t)
@@ -153,6 +189,7 @@ class Sampler:
                     active, canvas, mask, seen, table, m.categorical_head
                 )
                 conditioning = extra(m.blockstate_extra)
+                cond = conditional(m.blockstate_image)
                 latent = torch.randn(obs.clean.shape, device=self.device, generator=rng)
                 previous = torch.zeros_like(latent)
                 has_known = bool(obs.known.any())
@@ -162,7 +199,7 @@ class Sampler:
                     time = torch.tensor([t * 1000], device=self.device)
                     v_null = m.blockstate_flow(grid, time, null, conditioning)
                     v_text, io = m.blockstate_flow(
-                        grid, time, text, conditioning, return_io_feats=True
+                        grid, time, cond, conditioning, return_io_feats=True
                     )
                     velocity = v_null.feats + settings.guidance * (
                         v_text.feats - v_null.feats

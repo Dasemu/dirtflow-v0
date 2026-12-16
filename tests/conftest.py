@@ -2,6 +2,7 @@ import copy
 
 import pytest
 import torch
+import transformers
 
 from cobbleflow.data import Example
 from cobbleflow.model.network import Models
@@ -62,3 +63,39 @@ def example():
         torch.randn(7, 12),
         task=2,
     )
+
+
+@pytest.fixture(scope="session")
+def image_encoder_dir(tmp_path_factory):
+    """A random 16-wide DINOv2 with registers: 1 + 4 + 2x2 tokens at 28 pixels."""
+    root = tmp_path_factory.mktemp("image-encoder")
+    config = transformers.Dinov2WithRegistersConfig(
+        hidden_size=16,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        intermediate_size=32,
+        patch_size=14,
+        image_size=28,
+        num_register_tokens=4,
+    )
+    torch.manual_seed(0)
+    transformers.Dinov2WithRegistersModel(config).save_pretrained(root)
+    transformers.BitImageProcessorPil(
+        size={"shortest_edge": 28}, crop_size={"height": 28, "width": 28}
+    ).save_pretrained(root)
+    return root
+
+
+@pytest.fixture
+def image_config(model_config):
+    return model_config | dict(
+        image_encoder=dict(
+            name="tiny", revision=None, channels=16, image_size=28, sha256="0" * 64
+        )
+    )
+
+
+@pytest.fixture
+def image_models(image_config):
+    torch.manual_seed(2)
+    return Models(copy.deepcopy(image_config), torch.tensor([0, 2, 3]))

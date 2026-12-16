@@ -8,6 +8,8 @@ import pytest
 import torch
 
 from cobbleflow import bundle, checkpoint
+from cobbleflow.data import Dataset
+from cobbleflow.sampling import Sampler, Settings
 from cobbleflow.schema import Schema
 
 
@@ -251,3 +253,227 @@ def test_train_resume_and_export_commands(model_dir, example, tmp_path):
     )
     _, _, result = checkpoint.load_bundle(exported)
     assert result["source_snapshot"] == "research-export"
+
+
+IDENTITY = dict(name="tiny", revision=None, channels=16, image_size=28, sha256="ab")
+
+
+class FakeText:
+    def encode(self, prompts):
+        generator = torch.Generator().manual_seed(len(prompts[0]))
+        return torch.randn(len(prompts), 7, 12, generator=generator)
+
+
+class FakeImage:
+    def encode(self, images):
+        return torch.randn(len(images), 9, 16, generator=torch.Generator())
+
+
+def sampler_for(root):
+    sampler = Sampler.__new__(Sampler)
+    sampler.root, sampler.device = root, torch.device("cpu")
+    sampler.models, sampler.schema, sampler.manifest = checkpoint.load_bundle(root)
+    sampler.text, sampler.image, sampler.image_encoder = FakeText(), FakeImage(), None
+    return sampler
+
+
+def material_canvas():
+    before = np.zeros((64, 64, 64), np.int64)
+    edit = np.zeros((64, 64, 64), bool)
+    edit[28:36, 28:36, 28:36] = True
+    observed = np.zeros_like(edit)
+    observed[24:40, 24:40, 24:40] = True
+    before[30:34, 30:32, 30:34] = 2
+    return before, edit, observed
+
+
+def rewrite(root, change):
+    manifest = json.loads((root / "bundle.json").read_text())
+    change(manifest)
+    (root / "bundle.json").write_text(json.dumps(manifest))
+
+
+@pytest.fixture
+def image_dir(model_dir, tmp_path):
+    output = tmp_path / "image-bundle"
+    checkpoint.upgrade_bundle(model_dir, output, IDENTITY | dict(extra=1))
+    return output
+
+
+def test_upgrade_adds_zero_image_projections(model_dir, image_dir, models):
+    loaded, _, manifest = checkpoint.load_bundle(image_dir)
+    assert manifest["version"] == bundle.IMAGE_VERSION
+    assert manifest["model"]["image_encoder"] == IDENTITY
+    assert manifest["modules"]["structure_image"] == "image.pt"
+    assert manifest["module_weight_sets"]["blockstate_image"] == "live"
+    assert loaded.structure_image.weight.shape == (12, 16)
+    assert not loaded.blockstate_image.weight.any()
+    for name, value in models.state_dict().items():
+        torch.testing.assert_close(loaded.state_dict()[name], value)
+    original, _, _ = checkpoint.load_bundle(model_dir)
+    assert original.structure_image is None and original.stage_modules("materials") == (
+        "blockstate_flow",
+        "blockstate_extra",
+        "embedding",
+        "categorical_head",
+    )
+    with pytest.raises(ValueError, match="already has image"):
+        checkpoint.upgrade_bundle(image_dir, image_dir.parent / "again", IDENTITY)
+    with pytest.raises(FileExistsError):
+        checkpoint.upgrade_bundle(model_dir, image_dir, IDENTITY)
+
+
+@pytest.mark.parametrize(
+    "problem", ["version", "identity", "ownership", "width", "bytes", "v1-encoder"]
+)
+def test_image_bundle_validation_is_strict(model_dir, image_dir, problem):
+    root = image_dir
+    if problem == "version":
+        rewrite(root, lambda m: m.update(version=1))
+    elif problem == "identity":
+        rewrite(root, lambda m: m["model"]["image_encoder"].pop("sha256"))
+    elif problem == "ownership":
+        rewrite(root, lambda m: m["modules"].pop("blockstate_image"))
+    elif problem == "width":
+        rewrite(root, lambda m: m["model"]["image_encoder"].update(channels=8))
+    elif problem == "bytes":
+        (root / "image.pt").write_bytes(b"changed")
+    else:
+        root = model_dir
+        rewrite(root, lambda m: m["model"].update(image_encoder=IDENTITY))
+    with pytest.raises((ValueError, RuntimeError)):
+        checkpoint.load_bundle(root)
+
+
+def test_export_trains_image_projection(image_dir, image_models, tmp_path):
+    manifest = bundle.validate_bundle(image_dir)
+    names = image_models.stage_modules("materials")
+    assert names[-1] == "blockstate_image"
+    state = {
+        name: {
+            k: v.clone() for k, v in getattr(image_models, name).state_dict().items()
+        }
+        for name in names
+    }
+    state["blockstate_image"]["weight"].fill_(0.5)
+    path = tmp_path / "materials.pt"
+    torch.save(
+        dict(
+            format="dirtflow-training",
+            stage="materials",
+            model_config=manifest["model"],
+            bundle_sha256=bundle.sha256(image_dir / "bundle.json"),
+            modules=state,
+        ),
+        path,
+    )
+    output = tmp_path / "export"
+    checkpoint.export_bundle(image_dir, output, materials=path)
+    loaded, _, result = checkpoint.load_bundle(output)
+    assert result["version"] == bundle.IMAGE_VERSION
+    assert (loaded.blockstate_image.weight == 0.5).all()
+    assert not loaded.structure_image.weight.any()
+    del state["blockstate_image"]
+    torch.save(
+        dict(
+            format="dirtflow-training",
+            stage="materials",
+            model_config=manifest["model"],
+            bundle_sha256=bundle.sha256(image_dir / "bundle.json"),
+            modules=state,
+        ),
+        path,
+    )
+    with pytest.raises(ValueError, match="incomplete"):
+        checkpoint.export_bundle(image_dir, tmp_path / "partial", materials=path)
+
+
+def test_sampling_with_and_without_image(model_dir, image_dir):
+    before, edit, observed = material_canvas()
+    args = dict(task="material_only", settings=Settings(2, 2, 5.0))
+    text = sampler_for(model_dir).generate(before, edit, observed, "a wall", **args)
+    sampler = sampler_for(image_dir)
+    assert np.array_equal(
+        sampler.generate(before, edit, observed, "a wall", **args), text
+    )
+    image = np.zeros((20, 20, 3), np.uint8)
+    result = sampler.generate(before, edit, observed, "", image=image, **args)
+    assert result.shape == (64, 64, 64)
+    assert np.array_equal(result[~edit], before[~edit])
+    with pytest.raises(ValueError, match="upgraded bundle"):
+        sampler_for(model_dir).generate(before, edit, observed, "", image=image, **args)
+
+
+def test_prepare_encodes_optional_images(
+    model_dir, image_encoder_dir, tmp_path, monkeypatch
+):
+    from PIL import Image
+
+    # prepare.py is a top-level script, not an installed module
+    monkeypatch.syspath_prepend(str(pathlib.Path(__file__).resolve().parents[1]))
+    import prepare
+    from cobbleflow import voxel
+    from cobbleflow.image import ImageEncoder
+
+    identity = ImageEncoder(str(image_encoder_dir), "cpu").identity
+    attention = dict(use_attention_mask=False)
+    rewrite(model_dir, lambda m: m["model"].update(text_encoder=attention))
+    upgraded = tmp_path / "upgraded"
+    # A local copy can stand in for the recorded hub id and revision
+    recorded = identity | dict(name="hub/id", revision="0123abc")
+    checkpoint.upgrade_bundle(model_dir, upgraded, recorded)
+    sources = tmp_path / "sources"
+    (sources / "views").mkdir(parents=True)
+    rows = []
+    for i in range(2):
+        tensor = voxel.Tensor(
+            (0, 0, 0), (2, 2, 2), ["minecraft:air", "stone"], [i], [1]
+        )
+        (sources / f"{i}.voxel").write_bytes(voxel.encode(tensor))
+        rows.append(dict(path=f"{i}.voxel", captions=["a block"]))
+    for view in range(3):
+        Image.new("RGB", (40, 30), (view * 80, 0, 0)).save(
+            sources / "views" / f"{view}.png"
+        )
+    rows[1]["images"] = [f"views/{view}.png" for view in range(3)]
+    (sources / "list.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
+    monkeypatch.setattr(prepare, "TextEncoder", lambda *args: FakeText())
+    for name, extra in (("plain", []), ("image", ["--image-encoder"])):
+        if extra:
+            extra.append(str(image_encoder_dir))
+        command = ["prepare.py", "--sources", str(sources / "list.jsonl")]
+        command += ["--bundle", str(upgraded), "--device", "cpu"]
+        command += ["--output", str(tmp_path / name), *extra]
+        monkeypatch.setattr(sys, "argv", command)
+        prepare.main()
+    plain = json.loads((tmp_path / "plain" / "metadata.json").read_text())
+    metadata = json.loads((tmp_path / "image" / "metadata.json").read_text())
+    assert "image_encoder" not in plain
+    assert bundle.same_encoder(metadata["image_encoder"], identity)
+    for i in range(2):
+        with np.load(tmp_path / "image" / f"{i:07d}.npz") as archive:
+            assert ("image" in archive) == (i == 1)
+            if i == 1:
+                assert archive["image"].shape == (3, 9, 16)
+                assert archive["image"].dtype == np.float16
+        with np.load(tmp_path / "plain" / f"{i:07d}.npz") as archive:
+            assert sorted(archive) == ["source", "text"]
+    manifest = bundle.validate_bundle(upgraded)
+    assets = {
+        key: manifest["files"][manifest["assets"][key]]
+        for key in ("registry", "schema", "mapping", "clip_manifest")
+    }
+    data = Dataset(tmp_path / "image" / "index.jsonl", 4, assets, identity)
+    assert any(data.sample(seed).image is not None for seed in range(8))
+
+
+def test_upgrade_command(model_dir, image_encoder_dir, tmp_path):
+    root = pathlib.Path(__file__).resolve().parents[1]
+    output = tmp_path / "upgraded"
+    command = [sys.executable, str(root / "upgrade.py"), "--bundle", str(model_dir)]
+    command += ["--image-encoder", str(image_encoder_dir), "--image-size", "28"]
+    subprocess.run(command + ["--output", str(output)], check=True, cwd=tmp_path)
+    loaded, _, manifest = checkpoint.load_bundle(output)
+    encoder = manifest["model"]["image_encoder"]
+    assert encoder["channels"] == 16 and encoder["image_size"] == 28
+    assert loaded.blockstate_image.weight.shape == (12, 16)
