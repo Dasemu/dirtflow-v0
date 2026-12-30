@@ -33,6 +33,7 @@ class Config:
     weight_decay: float = 0.05
     optimizer: str = "adamw8bit"
     precision: str = "bf16"
+    trainable: str = "all"
     ema_horizon: float = 80_000
     ema_stride: int = 64
     replay_initial: float = 0.3
@@ -66,6 +67,8 @@ class Config:
             "bf16",
         }:
             raise ValueError("unsupported optimizer or precision")
+        if self.trainable not in {"all", "conditioning"}:
+            raise ValueError("trainable must be all or conditioning")
         if not 0 <= self.replay_final <= self.replay_initial <= 1:
             raise ValueError("invalid replay schedule")
         if self.stage == "materials" and self.replay_initial:
@@ -102,6 +105,29 @@ def replay_share(n: int, config: Config) -> float:
         * (1 + math.cos(math.pi * progress))
         / 2
     )
+
+
+def restrict(models: Models, config: Config) -> None:
+    """Leaves only the stage's conditioning path trainable when the config asks.
+
+    That path is the image projection and, in every transformer block of the
+    stage's flow, the cross-attention with the norm that feeds it.
+    """
+    if config.trainable == "all":
+        return
+    structure = config.stage == "structure"
+    trunk = models.structure_flow if structure else models.blockstate_flow
+    for name in models.stage_modules(config.stage):
+        getattr(models, name).requires_grad_(False)
+    for block in trunk.modules():
+        if hasattr(block, "cross_attn"):
+            block.cross_attn.requires_grad_(True)
+            block.norm2.requires_grad_(True)
+    projection = getattr(
+        models, "structure_image" if structure else "blockstate_image", None
+    )
+    if projection is not None:
+        projection.requires_grad_(True)
 
 
 def parameter_groups(models: Models, config: Config) -> list[dict]:
@@ -205,6 +231,7 @@ def run(
             "output has a checkpoint; use --resume or a new directory"
         )
     models.train_stage(config.stage, device)
+    restrict(models, config)
     groups = parameter_groups(models, config)
     optimizer: torch.optim.Optimizer
     if config.optimizer == "adamw8bit":

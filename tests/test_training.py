@@ -305,3 +305,48 @@ def test_dataset_rejects_changed_payload(tmp_path, example):
     (tmp_path / "example.npz").write_bytes(b"changed")
     with pytest.raises(ValueError, match="digest"):
         data.sample(1)
+
+
+@pytest.mark.parametrize("stage", ["structure", "materials"])
+def test_conditioning_only_training_freezes_the_rest(image_models, stage):
+    config = dataclasses.replace(cpu_config(), stage=stage, trainable="conditioning")
+    image_models.train_stage(stage, "cpu")
+    full = sum(
+        len(group["params"])
+        for group in training.parameter_groups(image_models, config)
+    )
+    training.restrict(image_models, config)
+    groups = training.parameter_groups(image_models, config)
+    names = [name for group in groups for name in group["param_names"]]
+    flow = "structure_flow" if stage == "structure" else "blockstate_flow"
+    image = "structure_image" if stage == "structure" else "blockstate_image"
+    assert 0 < len(names) < full
+    assert f"{image}.weight" in names
+    assert any(".cross_attn." in name for name in names)
+    for name in names:
+        assert name.startswith(image) or (
+            name.startswith(flow) and (".cross_attn." in name or ".norm2." in name)
+        )
+    with pytest.raises(ValueError, match="trainable"):
+        dataclasses.replace(cpu_config(), trainable="some")
+
+
+@pytest.mark.parametrize("stage", ["structure", "materials"])
+def test_conditioning_only_run_changes_only_that_path(
+    image_models, example, tmp_path, stage
+):
+    example = dataclasses.replace(example, image=torch.randn(9, 16))
+    data = write_dataset(tmp_path, example)
+    config = dataclasses.replace(cpu_config(stage), trainable="conditioning")
+    before = {k: v.clone() for k, v in image_models.state_dict().items()}
+    training.run(image_models, data, config, tmp_path / "run", torch.device("cpu"), "s")
+    image = "structure_image" if stage == "structure" else "blockstate_image"
+    changed = {
+        name
+        for name, value in image_models.state_dict().items()
+        if not torch.equal(value, before[name])
+    }
+    assert f"{image}.weight" in changed
+    assert any(".cross_attn." in name for name in changed)
+    for name in changed:
+        assert name.startswith(image) or ".cross_attn." in name or ".norm2." in name
