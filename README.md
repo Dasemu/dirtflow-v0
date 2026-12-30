@@ -114,7 +114,7 @@ This converts block states to registry IDs and caches CLIP text features. With `
 
 The configs in [configs/](configs/) use a global batch of six and 8-bit AdamW. Structure training runs for 2.04 million examples and material training for 2.40 million, counting repeated builds and crops. Peak learning rates are 3e-5 for pretrained parameters and 3e-4 for new parameters.
 
-By default, the structure config mixes Minecraft builds with mesh examples, reducing the mesh share from 30% to 5% over training. For Minecraft-only data, change `get_config()` in `configs/structure.py` to return `Config(replay_initial=0, replay_final=0)`. To include meshes, voxelize them first and set `domain` in their source rows to 1 for shells or 2 for filled meshes; Minecraft rows use 0, the default. Material training uses only Minecraft rows.
+By default, the structure config mixes Minecraft builds with mesh examples, reducing the mesh share from 30% to 5% over training. For Minecraft-only data, use `configs/structure_minecraft.py`, which turns the mesh share off. To include meshes, voxelize them first and set `domain` in their source rows to 1 for shells or 2 for filled meshes; Minecraft rows use 0, the default. Material training uses only Minecraft rows.
 
 ```bash
 UV_PROJECT_ENVIRONMENT=~/.venvs/cobbleflow uv sync --frozen --extra train --extra dev
@@ -127,6 +127,8 @@ torchrun --standalone --nproc-per-node=6 train.py \
 ```
 
 These commands continue training the released weights with a fresh optimizer. You can use one, two or three GPUs by changing `--nproc-per-node`; gradient accumulation keeps the global batch at six. `--max-updates 2` runs a short check. To resume an interrupted run, add `--resume /runs/structure/checkpoint.pt` (or the material checkpoint). TensorBoard logs are written to the run directory.
+
+[notebooks/colab_smoke.ipynb](notebooks/colab_smoke.ipynb) runs this short check on a Google Colab GPU, with images, and reports peak GPU memory; [notebooks/make_sample.py](notebooks/make_sample.py) packs the sample of source rows it needs.
 
 To initialize the flows from TRELLIS instead, download the two checkpoints from its [Text XL release](https://huggingface.co/microsoft/TRELLIS-text-xlarge/tree/e0b00432b8e3a8ecee0df806ab1df9f7281f2be4/ckpts):
 
