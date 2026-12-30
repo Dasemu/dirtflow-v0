@@ -21,7 +21,7 @@ def main() -> None:
         "--sources",
         type=pathlib.Path,
         required=True,
-        help="JSONL: path, captions, optional score, weight, domain and images",
+        help="JSONL: path, captions, optional score, weight, domain, fragment, images",
     )
     parser.add_argument("--bundle", type=pathlib.Path, required=True)
     parser.add_argument(
@@ -88,6 +88,9 @@ def main() -> None:
                 not isinstance(c, str) or not c.strip() for c in captions
             ):
                 raise ValueError("captions must contain one to five nonempty strings")
+            fragment = row.get("fragment", False)
+            if not isinstance(fragment, bool):
+                raise ValueError("fragment must be true or false")
             encoded = text.encode(captions).cpu().float().numpy()
             arrays = dict(source=source, text=encoded)
             if image is not None and row.get("images"):
@@ -111,6 +114,7 @@ def main() -> None:
                 score=row.get("score", -1.0),
                 domain=row.get("domain", 0),
                 weight=row.get("weight", 1.0),
+                fragment=fragment,
                 material=schema.normalize_input("minecraft:stone"),
                 source_sha256=bundle.sha256(source_path),
             )

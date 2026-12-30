@@ -102,7 +102,7 @@ Optional `images` lists rendered views of the build, relative to the list; they 
 {"path":"builds/cottage.voxel","captions":["a small stone cottage"],"images":["renders/cottage-0.png","renders/cottage-1.png"]}
 ```
 
-Each build can have one to five captions. With five captions, we assign a style embedding to each in this order: factual, evocative, tags, structured attributes, second person. Optional `weight` controls how often a build is sampled within its domain; `score` supplies a quality score from 0 to 10 (omit it to use the unknown-score condition).
+Each build can have one to five captions. With five captions, we assign a style embedding to each in this order: factual, evocative, tags, structured attributes, second person. Optional `weight` controls how often a build is sampled within its domain; `score` supplies a quality score from 0 to 10 (omit it to use the unknown-score condition). Set `fragment` to `true` for a piece cut from a larger build: it is trained only on completion, replacement, repair and material assignment, never as a whole object generated from scratch. Keep such rows in domain 0.
 
 ```bash
 bundle=$(python -m cobbleflow.download)
