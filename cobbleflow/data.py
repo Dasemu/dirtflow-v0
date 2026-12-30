@@ -107,7 +107,9 @@ def presentation_seed(seed: int, index: int) -> int:
 class Dataset:
     """Weighted JSONL index of NPZ examples; paths are relative to the index.
 
-    Source rows construct a fresh task on every presentation. Explicit example
+    Source rows construct a fresh task on every presentation; those marked
+    `fragment` are pieces of larger builds and only get the tasks that edit
+    within observed context. Explicit example
     rows retain supplied before/target pairs. Asset identity is checked on first
     access, and the index digest is recorded on resume.
     """
@@ -185,6 +187,8 @@ class Dataset:
             if row.get("kind") == "source":
                 if not row.get("captions"):
                     raise ValueError("source row needs captions")
+                if not isinstance(row.get("fragment", False), bool):
+                    raise ValueError("source row fragment must be a boolean")
             elif row["task"] not in TASK_NAMES or not isinstance(row["prompt"], str):
                 raise ValueError("dataset row needs a known task and text prompt")
 
@@ -222,8 +226,20 @@ class Dataset:
                 if stage == "structure"
                 else (0.25, 0.25, 0.20, 0.15, 0.05, 0.10)
             )
+            piece = bool(row.get("fragment", False))
+            if piece:
+                # A piece cut from a larger build is never shown as a whole object
+                kept = np.array(
+                    [
+                        0 if t.startswith("scratch") else p
+                        for t, p in zip(TASK_NAMES, shares)
+                    ]
+                )
+                shares = tuple(kept / kept.sum())
             task = str(rng.choice(TASK_NAMES, p=shares))
-            global_shape = stage == "structure" and (replay or rng.random() < 0.5)
+            global_shape = (
+                stage == "structure" and not piece and (replay or rng.random() < 0.5)
+            )
             if global_shape:
                 task = "scratch_void"
                 values = tasks.global_structure(arrays["source"], rng)

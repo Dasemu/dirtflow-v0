@@ -6,6 +6,7 @@ import torch
 
 from cobbleflow import bundle, tasks
 from cobbleflow.data import Dataset
+from cobbleflow.model.features import TASK_NAMES
 
 
 @pytest.fixture
@@ -37,6 +38,31 @@ def sources(tmp_path):
     index = tmp_path / "index.jsonl"
     index.write_text("\n".join(json.dumps(row) for row in records))
     return index, metadata
+
+
+@pytest.mark.parametrize("stage", ["structure", "materials"])
+def test_fragment_sources_are_never_whole_objects(sources, stage):
+    index, metadata = sources
+    rows = [json.loads(line) for line in index.read_text().splitlines()]
+    for row in rows:
+        row["fragment"] = row["domain"] == 0
+    index.write_text("\n".join(json.dumps(row) for row in rows))
+    data = Dataset(index, 4, metadata["assets"])
+    seen = set()
+    for seed in range(40):
+        example = data.sample(seed, stage=stage)
+        assert example.domain == 0 and example.fragment
+        assert TASK_NAMES[example.task] in TASK_NAMES[2:]
+        assert example.edit.sum() <= 10_000
+        seen.add(example.task)
+    assert len(seen) >= 3
+    # Unmarked rows keep whole-object training
+    replay = data.sample(0, replay_share=1, stage="structure")
+    assert replay.task == 0 and not replay.fragment
+    rows[0]["fragment"] = "yes"
+    index.write_text("\n".join(json.dumps(row) for row in rows))
+    with pytest.raises(ValueError, match="fragment must be a boolean"):
+        Dataset(index, 4, metadata["assets"])
 
 
 @pytest.mark.parametrize("stage", ["structure", "materials"])
