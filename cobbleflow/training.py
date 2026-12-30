@@ -5,6 +5,7 @@ import dataclasses
 import json
 import math
 import pathlib
+import time
 from typing import cast
 
 import torch
@@ -298,6 +299,7 @@ def run(
         else min(config.presentations, n + max_updates * config.batch_size)
     )
     path = output / "checkpoint.pt"
+    logged_at, logged_n = time.perf_counter(), n
     try:
         while n < stop:
             optimizer.zero_grad(set_to_none=True)
@@ -354,8 +356,12 @@ def run(
                     writer.add_scalar(
                         "lr/backbone", config.backbone_lr * lr_factor(n, config), n
                     )
+                    now = time.perf_counter()
+                    pace = (now - logged_at) / (n - logged_n)
+                    logged_at, logged_n = now, n
                     print(
-                        f"presentations {n}: loss {float(metrics['loss']):.6f}",
+                        f"presentations {n}: loss {float(metrics['loss']):.6f}, "
+                        f"{pace:.2f} s/presentation",
                         flush=True,
                     )
             if update % config.save_every == 0 or n == stop:
