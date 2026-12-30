@@ -126,6 +126,8 @@ torchrun --standalone --nproc-per-node=6 train.py \
     --data /data/prepared/index.jsonl --output /runs/materials
 ```
 
+To train only the conditioning path (image projection, cross-attention and its norm) and keep every other released weight, use `configs/structure_conditioning.py` and `configs/materials_conditioning.py`, or set `trainable="conditioning"` in a config.
+
 These commands continue training the released weights with a fresh optimizer. You can use one, two or three GPUs by changing `--nproc-per-node`; gradient accumulation keeps the global batch at six. `--max-updates 2` runs a short check. To resume an interrupted run, add `--resume /runs/structure/checkpoint.pt` (or the material checkpoint). TensorBoard logs are written to the run directory.
 
 [notebooks/colab_smoke.ipynb](notebooks/colab_smoke.ipynb) runs this short check on a Google Colab GPU, with images, and reports peak GPU memory; [notebooks/make_sample.py](notebooks/make_sample.py) packs the sample of source rows it needs.
