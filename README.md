@@ -132,6 +132,15 @@ These commands continue training the released weights with a fresh optimizer. Yo
 
 [notebooks/colab_smoke.ipynb](notebooks/colab_smoke.ipynb) runs this short check on a Google Colab GPU, with images, and reports peak GPU memory; [notebooks/make_sample.py](notebooks/make_sample.py) packs the sample of source rows it needs.
 
+To measure a bundle on held-out builds, generate each one from scratch and compare it with the build itself:
+
+```bash
+python evaluate.py --sources /data/sources-eval.jsonl --bundle "$bundle" \
+    --output /runs/eval
+```
+
+Each row is generated from its first caption (`text`), its first image view (`image`) or both; a bundle without image conditioning scores `text` only. `summary.json` reports, per mode, the occupancy IoU, the share of cells occupied in both grids that have the same block (`block`) or the same block state (`state`), and the share of all edited cells that match exactly. Builds beyond the edit limits are resized to fit, as in training. [notebooks/colab_evaluate.ipynb](notebooks/colab_evaluate.ipynb) runs this on Colab.
+
 To initialize the flows from TRELLIS instead, download the two checkpoints from its [Text XL release](https://huggingface.co/microsoft/TRELLIS-text-xlarge/tree/e0b00432b8e3a8ecee0df806ab1df9f7281f2be4/ckpts):
 
 ```bash

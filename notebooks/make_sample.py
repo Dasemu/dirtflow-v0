@@ -20,15 +20,18 @@ def main() -> None:
     args = parser.parse_args()
     with args.sources.open() as lines:
         rows = [json.loads(line) for line in lines if line.strip()]
-    # Half pieces, half whole builds when the list has both, spread evenly
+    # Half pieces, half whole builds when the list has both, spread evenly;
+    # a list of one kind gives all its rows up to the limit
     groups = [
         [row for row in rows if bool(row.get("fragment", False)) == flag]
         for flag in (False, True)
     ]
     chosen = []
-    for group in groups:
-        count = min(len(group), args.rows // 2)
-        chosen += [group[i * len(group) // count] for i in range(count)]
+    for group, other in zip(groups, reversed(groups)):
+        count = min(len(group), args.rows // 2 if other else args.rows)
+        chosen += (
+            [group[i * len(group) // count] for i in range(count)] if count else []
+        )
     if len(chosen) < 2:
         raise ValueError("the sample needs at least two rows")
     root = args.sources.resolve().parent
